@@ -29,6 +29,8 @@ export default async function handler(req, res) {
       email: ctx.profile.email,
       displayName: ctx.profile.display_name,
       role: ctx.profile.role,
+      lastLoginAt: ctx.profile.last_login_at || null,
+      permissions: ctx.profile.permissions,
     },
     source,
     updatedAt: dbRes.updatedAt,

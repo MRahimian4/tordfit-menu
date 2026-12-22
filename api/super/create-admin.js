@@ -1,4 +1,13 @@
-import { checkOrigin, logAudit, readJsonBody, requireAdmin, sbFetch, sendJson } from '../_lib/supabase.js';
+import {
+  DEFAULT_ADMIN_PERMISSIONS,
+  checkOrigin,
+  logAudit,
+  normalizePermissions,
+  readJsonBody,
+  requireAdmin,
+  sbFetch,
+  sendJson,
+} from '../_lib/supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
@@ -14,6 +23,7 @@ export default async function handler(req, res) {
     const displayName = String(body.displayName || '').trim();
     const password = String(body.password || '');
     const role = body.role === 'super_admin' ? 'super_admin' : 'admin';
+    const permissions = normalizePermissions(role, body.permissions || DEFAULT_ADMIN_PERMISSIONS);
 
     if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
       return sendJson(res, 400, { ok: false, error: 'نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد.' });
@@ -42,16 +52,17 @@ export default async function handler(req, res) {
         display_name: displayName || username,
         role,
         active: true,
+        permissions,
       },
     });
 
     if (!insertProfile.ok) {
-      return sendJson(res, 500, { ok: false, error: 'ثبت نقش ادمین ناموفق بود.' });
+      return sendJson(res, 500, { ok: false, error: 'ثبت نقش کاربر ناموفق بود.' });
     }
 
-    await logAudit(ctx.profile, 'super_create_admin', { createdUsername: username, role });
-    return sendJson(res, 201, { ok: true, admin: insertProfile.data?.[0] || { user_id: userId, username, email, role } });
+    await logAudit(ctx.profile, 'super_create_admin', { createdUsername: username, role, permissions });
+    return sendJson(res, 201, { ok: true, admin: insertProfile.data?.[0] || { user_id: userId, username, email, role, permissions } });
   } catch (err) {
-    return sendJson(res, 400, { ok: false, error: err.message || 'خطا در ایجاد ادمین' });
+    return sendJson(res, 400, { ok: false, error: err.message || 'خطا در ایجاد کاربر' });
   }
 }

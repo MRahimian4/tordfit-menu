@@ -20,6 +20,9 @@ export default async function handler(req, res) {
 
   const ctx = await requireAdmin(req, res);
   if (!ctx) return;
+  if (ctx.profile.role !== 'super_admin' && !ctx.profile.permissions?.reviews_sync) {
+    return sendJson(res, 403, { ok: false, error: 'شما مجوز همگام‌سازی نظرات را ندارید.' });
+  }
 
   try {
     let dbRes = await getMenuDatasetFromDb();

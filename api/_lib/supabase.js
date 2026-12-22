@@ -134,6 +134,48 @@ export async function sbFetch(path, { method = 'GET', body, useService = false, 
   return { ok: resp.ok, status: resp.status, data };
 }
 
+export const DEFAULT_ADMIN_PERMISSIONS = {
+  items: true,
+  categories: true,
+  vendor: true,
+  reviews_sync: true,
+  reviews_delete: true,
+  change_password: true,
+};
+
+export function normalizePermissions(role, raw) {
+  if (role === 'super_admin') {
+    return {
+      items: true,
+      categories: true,
+      vendor: true,
+      reviews_sync: true,
+      reviews_delete: true,
+      change_password: true,
+      backup: true,
+      user_management: true,
+      audit_logs: true,
+    };
+  }
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    items: src.items !== false,
+    categories: src.categories !== false,
+    vendor: src.vendor !== false,
+    reviews_sync: src.reviews_sync !== false,
+    reviews_delete: src.reviews_delete !== false,
+    change_password: src.change_password !== false,
+    backup: false,
+    user_management: false,
+    audit_logs: false,
+  };
+}
+
+export function getClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket?.remoteAddress || '';
+}
+
 export async function requireAdmin(req, res, { superOnly = false } = {}) {
   const cfg = getConfig();
   if (!cfg.configured) {
@@ -154,7 +196,7 @@ export async function requireAdmin(req, res, { superOnly = false } = {}) {
   }
   const userId = userResp.data.id;
   const adminResp = await sbFetch(
-    `/rest/v1/tordfit_admins?user_id=eq.${encodeURIComponent(userId)}&select=user_id,username,email,display_name,role,active&limit=1`,
+    `/rest/v1/tordfit_admins?user_id=eq.${encodeURIComponent(userId)}&select=user_id,username,email,display_name,role,active,last_login_at,last_login_ip,permissions&limit=1`,
     { useService: true }
   );
   const profile = Array.isArray(adminResp.data) ? adminResp.data[0] : null;
@@ -162,6 +204,7 @@ export async function requireAdmin(req, res, { superOnly = false } = {}) {
     sendJson(res, 403, { ok: false, error: 'حساب کاربری مجوز دسترسی ندارد یا غیرفعال شده است.' });
     return null;
   }
+  profile.permissions = normalizePermissions(profile.role, profile.permissions);
   if (superOnly && profile.role !== 'super_admin') {
     sendJson(res, 403, { ok: false, error: 'این عملیات فقط برای Super Admin مجاز است.' });
     return null;

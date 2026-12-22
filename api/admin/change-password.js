@@ -6,6 +6,9 @@ export default async function handler(req, res) {
 
   const ctx = await requireAdmin(req, res);
   if (!ctx) return;
+  if (ctx.profile.role !== 'super_admin' && !ctx.profile.permissions?.change_password) {
+    return sendJson(res, 403, { ok: false, error: 'تغییر رمز برای حساب شما توسط Super Admin غیرفعال شده است.' });
+  }
 
   try {
     const body = await readJsonBody(req, 4096);

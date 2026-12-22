@@ -1,7 +1,9 @@
 import {
   checkOrigin,
+  getClientIp,
   getConfig,
   logAudit,
+  normalizePermissions,
   readJsonBody,
   sbFetch,
   sendJson,
@@ -17,16 +19,16 @@ export default async function handler(req, res) {
     const body = await readJsonBody(req, 4096);
     const identifier = String(body.username || body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
+    const ip = getClientIp(req);
     if (!identifier || !password) {
       return sendJson(res, 400, { ok: false, error: 'نام کاربری/ایمیل و رمز عبور الزامی است.' });
     }
 
-    // Resolve username -> email via tordfit_admins (service_role only)
     let email = identifier.includes('@') ? identifier : '';
     let profile = null;
     const lookupCol = email ? 'email' : 'username';
     const lookupResp = await sbFetch(
-      `/rest/v1/tordfit_admins?${lookupCol}=eq.${encodeURIComponent(identifier)}&select=user_id,username,email,display_name,role,active&limit=1`,
+      `/rest/v1/tordfit_admins?${lookupCol}=eq.${encodeURIComponent(identifier)}&select=user_id,username,email,display_name,role,active,permissions&limit=1`,
       { useService: true }
     );
     if (lookupResp.ok && Array.isArray(lookupResp.data) && lookupResp.data[0]) {
@@ -35,24 +37,32 @@ export default async function handler(req, res) {
     }
 
     if (!email || !profile || !profile.active) {
+      await logAudit({ username: identifier, role: 'unknown' }, 'login_failed', { reason: 'not_found_or_inactive', ip });
       return sendJson(res, 401, { ok: false, error: 'نام کاربری یا رمز عبور اشتباه است.' });
     }
 
-    // Verify credentials against Supabase Auth
     const authResp = await sbFetch('/auth/v1/token?grant_type=password', {
       method: 'POST',
       body: { email, password },
     });
 
     if (!authResp.ok || !authResp.data?.access_token) {
-      await logAudit(profile, 'login_failed', { reason: 'invalid_password' });
+      await logAudit(profile, 'login_failed', { reason: 'invalid_password', ip });
       return sendJson(res, 401, { ok: false, error: 'نام کاربری یا رمز عبور اشتباه است.' });
     }
 
     const token = authResp.data.access_token;
     const expiresIn = Number(authResp.data.expires_in || 3600);
+    const nowIso = new Date().toISOString();
     setSessionCookie(res, token, expiresIn);
-    await logAudit(profile, 'login_success');
+
+    await sbFetch(`/rest/v1/tordfit_admins?user_id=eq.${encodeURIComponent(profile.user_id)}`, {
+      method: 'PATCH',
+      useService: true,
+      body: { last_login_at: nowIso, last_login_ip: ip, updated_at: nowIso },
+    }).catch(() => {});
+
+    await logAudit(profile, 'login_success', { ip });
 
     return sendJson(res, 200, {
       ok: true,
@@ -63,6 +73,8 @@ export default async function handler(req, res) {
         email: profile.email,
         displayName: profile.display_name,
         role: profile.role,
+        lastLoginAt: nowIso,
+        permissions: normalizePermissions(profile.role, profile.permissions),
       },
     });
   } catch (err) {

@@ -32,9 +32,17 @@ create table if not exists public.tordfit_admins (
   display_name text not null default '',
   role text not null check (role in ('super_admin', 'admin')) default 'admin',
   active boolean not null default true,
+  last_login_at timestamptz,
+  last_login_ip text,
+  permissions jsonb not null default '{"items":true,"categories":true,"vendor":true,"reviews_sync":true,"reviews_delete":true,"change_password":true}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe idempotent migration for existing deployments
+alter table public.tordfit_admins add column if not exists last_login_at timestamptz;
+alter table public.tordfit_admins add column if not exists last_login_ip text;
+alter table public.tordfit_admins add column if not exists permissions jsonb not null default '{"items":true,"categories":true,"vendor":true,"reviews_sync":true,"reviews_delete":true,"change_password":true}'::jsonb;
 
 alter table public.tordfit_admins enable row level security;
 -- Zero anon/authenticated client policies: strictly server-side access via service_role.

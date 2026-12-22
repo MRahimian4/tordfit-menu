@@ -37,6 +37,8 @@
   let editingAlias = null;
   let editingDraft = null;
   let resetTarget = null;
+  let permsTarget = null;
+  let allAuditLogs = [];
   let toastTimer = null;
 
   function showToast(msg) {
@@ -76,9 +78,31 @@
   }
 
   function updateModeBadge() {
-    const roleLbl = currentUser?.role === 'super_admin' ? 'Super Admin' : 'Admin';
+    const isSuper = currentUser?.role === 'super_admin';
+    const perms = currentUser?.permissions || {};
+    const roleLbl = isSuper ? 'Super Admin' : 'Admin';
     $('#modeBadge').textContent = `${currentUser?.displayName || currentUser?.username || ''} (${roleLbl}) — متصل به دیتابیس زنده`;
-    $('#superTabBtn').classList.toggle('hidden', currentUser?.role !== 'super_admin');
+    $('#superTabBtn').classList.toggle('hidden', !isSuper);
+    // Backup download is STRICTLY Super Admin only
+    $('#backupPanel')?.classList.toggle('hidden', !isSuper);
+    // Apply granular permissions in UI (also enforced server-side)
+    const tabMap = {
+      items: isSuper || perms.items !== false,
+      categories: isSuper || perms.categories !== false,
+      vendor: isSuper || perms.vendor !== false,
+      reviews: isSuper || perms.reviews_sync !== false || perms.reviews_delete !== false,
+      settings: isSuper || perms.change_password !== false,
+    };
+    Object.entries(tabMap).forEach(([tab, allowed]) => {
+      const btn = $(`.a-tab[data-tab="${tab}"]`);
+      if (btn) btn.classList.toggle('hidden', !allowed);
+    });
+    $('#topbarSyncBtn')?.classList.toggle('hidden', !(isSuper || perms.reviews_sync !== false));
+    $('#adminSyncBtn')?.classList.toggle('hidden', !(isSuper || perms.reviews_sync !== false));
+    // Ensure active tab is allowed
+    const firstAllowed = Object.entries(tabMap).find(([, ok]) => ok)?.[0] || (isSuper ? 'super' : 'items');
+    const activeBtn = $('.a-tab.active');
+    if (!activeBtn || activeBtn.classList.contains('hidden')) switchTab(firstAllowed);
   }
 
   function forceLogout(msg = '') {
@@ -779,31 +803,144 @@
     return Array.from(arr, (x) => chars[x % chars.length]).join('');
   }
 
+  function formatDiffDetails(action, details) {
+    if (!details || typeof details !== 'object') return '';
+    const parts = [];
+    if (action === 'save_menu' && details.diff) {
+      const d = details.diff;
+      if (d.itemsAdded?.length) parts.push(`➕ افزودن غذا: ${d.itemsAdded.join('، ')}`);
+      if (d.itemsRemoved?.length) parts.push(`➖ حذف غذا: ${d.itemsRemoved.join('، ')}`);
+      if (d.itemsUpdated?.length) parts.push(`✏️ ویرایش غذا: ${d.itemsUpdated.join(' | ')}`);
+      if (d.categoriesChanged?.length) parts.push(`📂 ${d.categoriesChanged.join('، ')}`);
+      if (d.vendorChanged?.length) parts.push(`🏪 اطلاعات سایت/لوکیشن: ${d.vendorChanged.join('، ')}`);
+      if (d.sourceChanged?.length) parts.push(`🔗 تنظیمات QR/منبع: ${d.sourceChanged.join('، ')}`);
+      if (d.reviewsRemoved) parts.push(`🗑️ حذف ${toFa(d.reviewsRemoved)} نظر`);
+      if (!parts.length) parts.push('ذخیره بدون تغییر ساختاری');
+    } else if (action === 'login_success' || action === 'login_failed') {
+      if (details.ip) parts.push(`IP: ${details.ip}`);
+      if (details.reason) parts.push(`دلیل: ${details.reason}`);
+    } else if (action === 'sync_reviews') {
+      parts.push(`${toFa(details.commentCount || 0)} نظر | امتیاز ${toFa(details.score || 0)}`);
+    } else if (details.targetUsername) {
+      parts.push(`کاربر هدف: ${details.targetUsername}`);
+    } else if (details.createdUsername) {
+      parts.push(`کاربر جدید: ${details.createdUsername} (${details.role || 'admin'})`);
+    } else if (details.filename) {
+      parts.push(`فایل: ${details.filename}`);
+    }
+    return parts.join(' — ');
+  }
+
+  function renderAuditLogs() {
+    const actionF = $('#auditActionFilter')?.value || 'ALL';
+    const userF = ($('#auditUserFilter')?.value || '').trim().toLowerCase();
+    const filtered = allAuditLogs.filter((l) => {
+      if (actionF !== 'ALL' && l.action !== actionF) return false;
+      if (userF && !String(l.actor_username || '').toLowerCase().includes(userF)) return false;
+      return true;
+    });
+    const ACTION_LABELS = {
+      save_menu: 'ویرایش منو / سایت',
+      login_success: 'ورود موفق',
+      login_failed: 'ورود ناموفق',
+      logout: 'خروج',
+      sync_reviews: 'سینک نظرات',
+      upload_image: 'آپلود تصویر',
+      change_own_password: 'تغییر رمز خودش',
+      change_password_failed: 'خطای تغییر رمز',
+      super_reset_password: 'بازنشانی رمز (Super)',
+      super_update_admin: 'ویرایش دسترسی/نقش',
+      super_create_admin: 'ایجاد کاربر',
+      super_delete_admin: 'حذف کاربر',
+      super_enable_admin: 'فعال‌سازی کاربر',
+      super_disable_admin: 'غیرفعال‌سازی کاربر',
+    };
+    const auditEl = $('#superAuditList');
+    auditEl.innerHTML = filtered.map((l) => {
+      const detailTxt = formatDiffDetails(l.action, l.details);
+      return `
+        <div class="rev-admin-card" style="padding:10px 12px">
+          <div style="width:100%">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong>${esc(ACTION_LABELS[l.action] || l.action)}</strong>
+              <small style="color:var(--muted)" dir="ltr">${esc(new Date(l.created_at).toLocaleString('fa-IR'))}</small>
+            </div>
+            <div class="ai-meta">${esc(l.actor_username || '-')} (${esc(l.actor_role || '-')})</div>
+            ${detailTxt ? `<div style="margin-top:4px;font-size:0.82rem;color:var(--dim);line-height:1.5">${esc(detailTxt)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('') || '<div class="muted-txt">موردی با این فیلتر یافت نشد.</div>';
+  }
+
+  function permBadges(a) {
+    if (a.role === 'super_admin') return '<span class="ai-pill">دسترسی کامل</span>';
+    const p = a.permissions || {};
+    const labels = [
+      ['items', 'غذا/قیمت'],
+      ['categories', 'دسته‌ها'],
+      ['vendor', 'اطلاعات/لوکیشن'],
+      ['reviews_sync', 'سینک نظرات'],
+      ['reviews_delete', 'حذف نظر'],
+      ['change_password', 'تغییر رمز'],
+    ];
+    return labels.filter(([k]) => p[k] !== false).map(([, lbl]) => `<span class="ai-pill">${lbl}</span>`).join(' ');
+  }
+
   async function loadSuperAdminData() {
     if (currentUser?.role !== 'super_admin') return;
     try {
-      const r = await fetch('/api/super/admins', { headers: authHeaders(), cache: 'no-store' });
+      const r = await fetch('/api/super/admins?limit=250', { headers: authHeaders(), cache: 'no-store' });
       const j = await r.json();
       if (!r.ok || !j.ok) {
-        showToast(j.error || 'خطا در دریافت لیست ادمین‌ها.');
+        showToast(j.error || 'خطا در دریافت لیست کاربران.');
         return;
       }
 
+      const adminsCache = new Map((j.admins || []).map((x) => [x.user_id, x]));
       const listEl = $('#superAdminsList');
-      listEl.innerHTML = (j.admins || []).map((a) => `
-        <div class="rev-admin-card" style="align-items:center;gap:12px;flex-wrap:wrap">
-          <div>
-            <strong>${esc(a.display_name || a.username)}</strong>
-            <span class="ai-pill" style="margin-inline-start:6px">${a.role === 'super_admin' ? 'Super Admin' : 'Admin'}</span>
-            ${!a.active ? '<span class="ai-pill off">غیرفعال</span>' : ''}
-            <div class="ai-meta" dir="ltr" style="text-align:right;margin-top:4px">${esc(a.username)} · ${esc(a.email)}</div>
+      listEl.innerHTML = (j.admins || []).map((a) => {
+        const lastLoginStr = a.last_login_at
+          ? `${new Date(a.last_login_at).toLocaleString('fa-IR')}${a.last_login_ip ? ` · IP: ${a.last_login_ip}` : ''}`
+          : 'هنوز وارد نشده';
+        return `
+          <div class="rev-admin-card" style="align-items:center;gap:12px;flex-wrap:wrap">
+            <div style="flex:1;min-width:240px">
+              <strong>${esc(a.display_name || a.username)}</strong>
+              <span class="ai-pill" style="margin-inline-start:6px">${a.role === 'super_admin' ? 'Super Admin' : 'Admin'}</span>
+              ${!a.active ? '<span class="ai-pill off">غیرفعال</span>' : ''}
+              <div class="ai-meta" dir="ltr" style="text-align:right;margin-top:4px">${esc(a.username)} · ${esc(a.email)}</div>
+              <div class="ai-meta" style="margin-top:4px">آخرین ورود: ${esc(lastLoginStr)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${permBadges(a)}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-glass btn-sm" data-sa-perms="${esc(a.user_id)}">دسترسی و نقش</button>
+              <button type="button" class="btn btn-primary btn-sm" data-sa-reset="${esc(a.user_id)}" data-sa-name="${esc(a.username)}">بازنشانی رمز</button>
+              ${a.user_id !== currentUser.userId ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-sa-del="${esc(a.user_id)}" data-sa-name="${esc(a.username)}">حذف</button>` : ''}
+            </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" class="btn btn-primary btn-sm" data-sa-reset="${esc(a.user_id)}" data-sa-name="${esc(a.username)}">بازنشانی رمز</button>
-            ${a.user_id !== currentUser.userId ? `<button type="button" class="btn ${a.active ? 'btn-danger-ghost' : 'btn-glass'} btn-sm" data-sa-toggle="${esc(a.user_id)}" data-sa-next="${a.active ? '0' : '1'}">${a.active ? 'غیرفعال کردن' : 'فعال کردن'}</button>` : ''}
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
+
+      $$('[data-sa-perms]', listEl).forEach((b) => {
+        b.addEventListener('click', () => {
+          const u = adminsCache.get(b.dataset.saPerms);
+          if (!u) return;
+          permsTarget = u;
+          const p = u.permissions || {};
+          $('#permsModalTitle').textContent = `مدیریت دسترسی و نقش: ${u.username}`;
+          $('#pmDisplayName').value = u.display_name || u.username;
+          $('#pmRole').value = u.role || 'admin';
+          $('#pmActive').checked = u.active !== false;
+          $('#pmItems').checked = p.items !== false;
+          $('#pmCats').checked = p.categories !== false;
+          $('#pmVendor').checked = p.vendor !== false;
+          $('#pmSync').checked = p.reviews_sync !== false;
+          $('#pmRevDel').checked = p.reviews_delete !== false;
+          $('#pmChgPw').checked = p.change_password !== false;
+          $('#permsModal').classList.remove('hidden');
+        });
+      });
 
       $$('[data-sa-reset]', listEl).forEach((b) => {
         b.addEventListener('click', () => {
@@ -815,39 +952,63 @@
         });
       });
 
-      $$('[data-sa-toggle]', listEl).forEach((b) => {
+      $$('[data-sa-del]', listEl).forEach((b) => {
         b.addEventListener('click', async () => {
-          const targetUserId = b.dataset.saToggle;
-          const active = b.dataset.saNext === '1';
-          const tr = await fetch('/api/super/toggle-admin', {
+          const uname = b.dataset.saName;
+          if (!confirm(`آیا از حذف کامل حساب «${uname}» مطمئن هستید؟`)) return;
+          const dr = await fetch('/api/super/delete-admin', {
             method: 'POST',
             headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ targetUserId, active }),
+            body: JSON.stringify({ targetUserId: b.dataset.saDel }),
           });
-          const tj = await tr.json();
-          if (tr.ok && tj.ok) {
-            showToast(active ? 'حساب فعال شد.' : 'حساب غیرفعال شد.');
+          const dj = await dr.json();
+          if (dr.ok && dj.ok) {
+            showToast(`حساب «${uname}» حذف شد.`);
             loadSuperAdminData();
           } else {
-            showToast(tj.error || 'خطا در تغییر وضعیت.');
+            showToast(dj.error || 'خطا در حذف کاربر.');
           }
         });
       });
 
-      const auditEl = $('#superAuditList');
-      auditEl.innerHTML = (j.logs || []).map((l) => `
-        <div class="rev-admin-card" style="padding:10px 12px">
-          <div style="width:100%">
-            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <strong>${esc(l.action)}</strong>
-              <small style="color:var(--muted)" dir="ltr">${esc(new Date(l.created_at).toLocaleString('fa-IR'))}</small>
-            </div>
-            <div class="ai-meta">${esc(l.actor_username || '-')} (${esc(l.actor_role || '-')})</div>
-          </div>
-        </div>
-      `).join('') || '<div class="muted-txt">هنوز رویدادی ثبت نشده است.</div>';
+      allAuditLogs = j.logs || [];
+      renderAuditLogs();
     } catch {
       showToast('خطا در دریافت اطلاعات Super Admin.');
+    }
+  }
+
+  async function saveUserPermissions() {
+    if (!permsTarget) return;
+    try {
+      const r = await fetch('/api/super/update-admin', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          targetUserId: permsTarget.user_id,
+          displayName: $('#pmDisplayName').value.trim(),
+          role: $('#pmRole').value,
+          active: $('#pmActive').checked,
+          permissions: {
+            items: $('#pmItems').checked,
+            categories: $('#pmCats').checked,
+            vendor: $('#pmVendor').checked,
+            reviews_sync: $('#pmSync').checked,
+            reviews_delete: $('#pmRevDel').checked,
+            change_password: $('#pmChgPw').checked,
+          },
+        }),
+      });
+      const j = await r.json();
+      if (r.ok && j.ok) {
+        showToast(`دسترسی‌های «${permsTarget.username}» ذخیره شد.`);
+        $('#permsModal').classList.add('hidden');
+        loadSuperAdminData();
+      } else {
+        showToast(j.error || 'خطا در ذخیره دسترسی‌ها.');
+      }
+    } catch {
+      showToast('خطا در ارتباط با سرور.');
     }
   }
 
@@ -935,6 +1096,11 @@
     $('#cancelEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
     $('#refreshSuperBtn').addEventListener('click', loadSuperAdminData);
     $('#saCreateBtn').addEventListener('click', createNewAdmin);
+    $('#auditActionFilter')?.addEventListener('change', renderAuditLogs);
+    $('#auditUserFilter')?.addEventListener('input', renderAuditLogs);
+    $('#closePermsBtn')?.addEventListener('click', () => $('#permsModal').classList.add('hidden'));
+    $('#cancelPermsBtn')?.addEventListener('click', () => $('#permsModal').classList.add('hidden'));
+    $('#savePermsBtn')?.addEventListener('click', saveUserPermissions);
     $('#closeResetBtn').addEventListener('click', () => $('#resetModal').classList.add('hidden'));
     $('#cancelResetBtn').addEventListener('click', () => $('#resetModal').classList.add('hidden'));
     $('#confirmResetBtn').addEventListener('click', confirmSuperResetPassword);

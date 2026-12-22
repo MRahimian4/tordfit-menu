@@ -146,8 +146,8 @@
             <button type="button" id="saveCredsBtn" class="btn btn-primary">ذخیره رمز جدید</button>
           </div>
 
-          <div class="glass panel-box">
-            <h3>پشتیبان‌گیری و خروجی فایل منو</h3>
+          <div class="glass panel-box hidden" id="backupPanel">
+            <h3>پشتیبان‌گیری و خروجی فایل منو (فقط Super Admin)</h3>
             <p class="muted-txt">از کل دیتای منو، تصاویر، لوکیشن و نظرات نسخه پشتیبان بگیرید.</p>
             <div class="export-stack">
               <button type="button" id="exportJsBtn" class="btn btn-primary">دانلود data/menu-data.js</button>
@@ -189,9 +189,29 @@
           </div>
 
           <div class="glass panel-box">
-            <h3>گزارش امنیتی و رویدادها (Audit Log)</h3>
-            <p class="muted-txt" style="margin-bottom:10px">آخرین ۵۰ عملیات ثبت‌شده (ورود، تلاش ناموفق، ذخیره منو، سینک نظرات، تغییر و بازیابی رمز).</p>
-            <div id="superAuditList" class="reviews-admin-list" style="max-height:420px;overflow-y:auto"></div>
+            <div class="pane-head" style="margin-bottom:10px">
+              <div>
+                <h3>تاریخچه کامل ویرایش‌ها و لاگ امنیتی (Transition & Audit History)</h3>
+                <p class="muted-txt">تمام ورودها، خطاها، تغییرات غذا/قیمت/لوکیشن، سینک نظرات و تغییر/بازیابی رمزها با جزئیات دقیق.</p>
+              </div>
+            </div>
+            <div class="pane-filters" style="margin-bottom:10px">
+              <select id="auditActionFilter">
+                <option value="ALL">همه رویدادها</option>
+                <option value="save_menu">ویرایش منو / سایت / قیمت</option>
+                <option value="login_success">ورود موفق</option>
+                <option value="login_failed">تلاش ورود ناموفق</option>
+                <option value="sync_reviews">سینک نظرات اسنپ‌فود</option>
+                <option value="upload_image">آپلود تصویر</option>
+                <option value="change_own_password">تغییر رمز توسط کاربر</option>
+                <option value="super_reset_password">بازنشانی رمز توسط Super Admin</option>
+                <option value="super_update_admin">تغییر دسترسی/نقش کاربر</option>
+                <option value="super_create_admin">ایجاد کاربر جدید</option>
+                <option value="super_delete_admin">حذف کاربر</option>
+              </select>
+              <input id="auditUserFilter" type="search" placeholder="فیلتر بر اساس نام کاربری..." />
+            </div>
+            <div id="superAuditList" class="reviews-admin-list" style="max-height:520px;overflow-y:auto"></div>
           </div>
         </div>
       </section>
@@ -234,6 +254,44 @@
       <div class="editor-foot">
         <button type="button" id="confirmResetBtn" class="btn btn-primary">ثبت رمز جدید</button>
         <button type="button" id="cancelResetBtn" class="btn btn-glass">انصراف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Super Admin User Permissions & Role Modal -->
+  <div id="permsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="editor-sheet glass" style="max-width:520px">
+      <div class="editor-head">
+        <h2 id="permsModalTitle">مدیریت دسترسی و نقش کاربر</h2>
+        <button type="button" class="close-btn" id="closePermsBtn">×</button>
+      </div>
+      <div class="editor-body">
+        <div class="form-grid">
+          <div class="field"><label for="pmDisplayName">نام نمایشی</label><input id="pmDisplayName" /></div>
+          <div class="field">
+            <label for="pmRole">نقش کاربر</label>
+            <select id="pmRole">
+              <option value="admin">Admin</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <label>دسترسی‌های جزئی (برای نقش Admin)</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
+            <label class="check-line"><input id="pmItems" type="checkbox" /> ویرایش غذاها و قیمت‌ها</label>
+            <label class="check-line"><input id="pmCats" type="checkbox" /> مدیریت دسته‌بندی‌ها</label>
+            <label class="check-line"><input id="pmVendor" type="checkbox" /> ویرایش اطلاعات سایت و لوکیشن</label>
+            <label class="check-line"><input id="pmSync" type="checkbox" /> همگام‌سازی نظرات اسنپ‌فود</label>
+            <label class="check-line"><input id="pmRevDel" type="checkbox" /> حذف نظرات</label>
+            <label class="check-line"><input id="pmChgPw" type="checkbox" /> تغییر رمز عبور خودش</label>
+          </div>
+        </div>
+        <label class="check-line" style="margin-top:10px"><input id="pmActive" type="checkbox" /> حساب کاربری فعال باشد</label>
+      </div>
+      <div class="editor-foot">
+        <button type="button" id="savePermsBtn" class="btn btn-primary">ذخیره دسترسی‌ها</button>
+        <button type="button" id="cancelPermsBtn" class="btn btn-glass">انصراف</button>
       </div>
     </div>
   </div>
