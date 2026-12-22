@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """
-Tord Fit — Local Server & Snappfood Reviews Sync Tool
+Tord Fit — Hardened Local Server & Snappfood Reviews Sync Tool
 Features:
   1. One-time reviews sync:  python sync_snappfood_reviews.py
-  2. Full local server with persistent Admin Panel API + live Snappfood reviews sync + image upload:
+  2. Set/reset admin password interactively:  python sync_snappfood_reviews.py --set-password
+  3. Local-only hardened server with persistent Admin Panel API + live Snappfood reviews sync:
        python sync_snappfood_reviews.py --serve
 
-Never overwrites base menu prices or re-adds Snappfood discounts during review sync.
+Security controls:
+  - No hardcoded default passwords (random strong password generated on first run)
+  - Salted PBKDF2-HMAC-SHA256 (240,000 iterations) with constant-time verification
+  - Loopback-only binding (127.0.0.1) + Host/Origin checks (CSRF & DNS rebinding protection)
+  - Login brute-force lockout (5 attempts -> 5-minute lock per IP)
+  - Expiring bearer tokens (2h TTL) + server-side logout + token rotation on password change
+  - Authentication required on ALL mutating endpoints including /api/sync-reviews
+  - Blocked HTTP serving of sensitive/internal files (admin-auth, .git, .agents, scripts, dotfiles)
+  - Strict request size limits, image magic-byte validation, URL sanitization, atomic writes
+  - Hardened HTTP security headers
 """
 
 from __future__ import annotations
@@ -14,6 +24,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import functools
+import getpass
 import hashlib
 import hmac
 import http.server
@@ -22,6 +33,8 @@ import os
 import re
 import secrets
 import sys
+import time
+import urllib.parse
 import urllib.request
 
 VENDOR_CODE = "xd8vrw"
@@ -37,36 +50,145 @@ HEADERS = {
     "Accept": "application/json",
 }
 
-ACTIVE_TOKENS: set[str] = set()
+PBKDF2_ITERATIONS = 240_000
+SESSION_TTL_SECONDS = 2 * 60 * 60
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_LOCKOUT_SECONDS = 5 * 60
+MAX_JSON_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+
+ACTIVE_SESSIONS: dict[str, dict] = {}
+FAILED_LOGINS: dict[str, dict] = {}
+
+BLOCKED_PATH_PREFIXES = (
+    "/.git",
+    "/.github",
+    "/.agents",
+    "/data/admin-auth",
+    "/sync_snappfood_reviews.py",
+    "/readme.md",
+    "/__pycache__",
+)
 
 
-def sha256_hex(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def atomic_write_text(path: str, content: str, chmod_private: bool = False) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{secrets.token_hex(4)}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.replace(tmp, path)
+    if chmod_private:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def hash_password(password: str, salt_hex: str | None = None, iterations: int = PBKDF2_ITERATIONS) -> dict:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return {
+        "algo": "pbkdf2_sha256",
+        "iterations": iterations,
+        "salt": salt.hex(),
+        "hash": dk.hex(),
+    }
+
+
+def verify_password(password: str, auth: dict) -> bool:
+    if auth.get("algo") == "pbkdf2_sha256" and auth.get("salt") and auth.get("hash"):
+        iterations = int(auth.get("iterations") or PBKDF2_ITERATIONS)
+        calc = hash_password(password, auth["salt"], iterations)["hash"]
+        return hmac.compare_digest(calc, str(auth["hash"]))
+    # Legacy unsalted sha256 fallback (auto-upgraded on next successful login/change)
+    if auth.get("passwordHash"):
+        calc = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(calc, str(auth["passwordHash"]))
+    return False
+
+
+def save_auth(username: str, password: str) -> dict:
+    record = {"username": username.strip(), **hash_password(password)}
+    atomic_write_text(AUTH_FILE, json.dumps(record, ensure_ascii=False, indent=2), chmod_private=True)
+    return record
 
 
 def ensure_auth_file() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
     if not os.path.exists(AUTH_FILE):
-        default_auth = {
-            "username": "admin",
-            "passwordHash": sha256_hex("tordfit123"),
-        }
-        with open(AUTH_FILE, "w", encoding="utf-8") as f:
-            json.dump(default_auth, f, ensure_ascii=False, indent=2)
-        return default_auth
+        generated_pw = secrets.token_urlsafe(12)
+        record = save_auth("admin", generated_pw)
+        print("=" * 64)
+        print("FIRST-TIME ADMIN SETUP (saved securely in data/admin-auth.json)")
+        print("Username: admin")
+        print(f"One-time Password: {generated_pw}")
+        print("Please save this password and change it in Settings or via:")
+        print("  python sync_snappfood_reviews.py --set-password")
+        print("=" * 64)
+        return record
     with open(AUTH_FILE, encoding="utf-8") as f:
         return json.load(f)
 
 
+def cli_set_password() -> None:
+    username = input("Admin username [admin]: ").strip() or "admin"
+    if len(username) < 3:
+        print("ERROR: Username must be at least 3 characters.")
+        sys.exit(1)
+    pw1 = getpass.getpass("New password (min 8 chars): ")
+    if len(pw1) < 8:
+        print("ERROR: Password must be at least 8 characters.")
+        sys.exit(1)
+    pw2 = getpass.getpass("Confirm new password: ")
+    if pw1 != pw2:
+        print("ERROR: Passwords do not match.")
+        sys.exit(1)
+    save_auth(username, pw1)
+    ACTIVE_SESSIONS.clear()
+    print(f"OK: Credentials updated for '{username}' using salted PBKDF2-HMAC-SHA256.")
+
+
+def is_safe_url(value: str, allow_relative: bool = True) -> bool:
+    if not value:
+        return True
+    v = value.strip()
+    if allow_relative and (v.startswith("assets/") or v.startswith("./assets/")):
+        return ".." not in v
+    if v.startswith("data:image/"):
+        return bool(re.match(r"^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$", v))
+    parsed = urllib.parse.urlparse(v)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def sanitize_dataset(dataset: dict) -> None:
+    source = dataset.get("source")
+    if isinstance(source, dict):
+        for key in ("qrUrl", "url"):
+            val = str(source.get(key) or "").strip()
+            if val and not is_safe_url(val, allow_relative=False):
+                raise ValueError(f"آدرس {key} نامعتبر است.")
+    vendor = dataset.get("vendor")
+    if isinstance(vendor, dict):
+        for key in ("logo", "logoDark", "logoHorizontal", "cover", "googleMapsUrl", "neshanUrl", "baladUrl", "instagram"):
+            val = str(vendor.get(key) or "").strip()
+            if val and not is_safe_url(val, allow_relative=True):
+                raise ValueError(f"آدرس {key} نامعتبر است.")
+    for prod in dataset.get("products") or []:
+        if not isinstance(prod, dict):
+            continue
+        prod["images"] = [
+            img for img in (prod.get("images") or []) if isinstance(img, str) and is_safe_url(img, allow_relative=True)
+        ]
+
+
 def write_dataset(dataset: dict) -> None:
+    sanitize_dataset(dataset)
     os.makedirs(DATA_DIR, exist_ok=True)
-    with open(MENU_JSON, "w", encoding="utf-8") as f:
-        json.dump(dataset, f, ensure_ascii=False, indent=2)
-    with open(MENU_JS, "w", encoding="utf-8") as f:
-        f.write("// Tord Fit digital menu dataset (base prices, no Snappfood discounts)\n")
-        f.write("window.TORDFIT_DATA = ")
-        json.dump(dataset, f, ensure_ascii=False, indent=2)
-        f.write(";\n")
+    json_str = json.dumps(dataset, ensure_ascii=False, indent=2)
+    atomic_write_text(MENU_JSON, json_str)
+    js_str = "// Tord Fit digital menu dataset (base prices, no Snappfood discounts)\nwindow.TORDFIT_DATA = " + json_str + ";\n"
+    atomic_write_text(MENU_JS, js_str)
 
 
 def fetch_json(url: str) -> dict:
@@ -75,8 +197,9 @@ def fetch_json(url: str) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_snappfood_reviews() -> tuple[dict, list[dict]]:
-    review_url = f"https://apigw.snappfood.ir/menu-read-model/vendor-review/{VENDOR_CODE}?{QUERY}"
+def fetch_snappfood_reviews(vendor_code: str = VENDOR_CODE) -> tuple[dict, list[dict]]:
+    safe_code = re.sub(r"[^a-zA-Z0-9_-]", "", vendor_code or VENDOR_CODE) or VENDOR_CODE
+    review_url = f"https://apigw.snappfood.ir/menu-read-model/vendor-review/{safe_code}?{QUERY}"
     review_data = fetch_json(review_url).get("data", {})
     rating = {
         "scoreOutOf10": round(float(review_data.get("rate") or 0), 2),
@@ -90,7 +213,7 @@ def fetch_snappfood_reviews() -> tuple[dict, list[dict]]:
     for page in range(0, 50):
         c_url = (
             f"https://snappfood.ir/mobile/v1/restaurant/vendor-comment"
-            f"?vendorCode={VENDOR_CODE}&page={page}&{QUERY}"
+            f"?vendorCode={safe_code}&page={page}&{QUERY}"
         )
         batch = fetch_json(c_url).get("data", {}).get("comments", [])
         if not batch:
@@ -131,7 +254,8 @@ def fetch_snappfood_reviews() -> tuple[dict, list[dict]]:
 def sync_reviews_to_files() -> dict:
     with open(MENU_JSON, encoding="utf-8") as f:
         dataset = json.load(f)
-    rating, comments = fetch_snappfood_reviews()
+    code = str(dataset.get("source", {}).get("vendorCode") or VENDOR_CODE)
+    rating, comments = fetch_snappfood_reviews(code)
     synced_at = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     dataset["vendor"]["rating"] = rating
     dataset["comments"] = comments
@@ -146,7 +270,46 @@ def sync_reviews_to_files() -> dict:
     }
 
 
+def detect_image_ext(raw: bytes) -> str | None:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 class TordFitHandler(http.server.SimpleHTTPRequestHandler):
+    server_version = "TordFitLocal"
+    sys_version = ""
+
+    def end_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        super().end_headers()
+
+    def _host_allowed(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0].strip().lower()
+        return host in ALLOWED_HOSTS
+
+    def _origin_allowed(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        parsed = urllib.parse.urlparse(origin)
+        return (parsed.hostname or "").lower() in ALLOWED_HOSTS
+
+    def _is_blocked_path(self, raw_path: str) -> bool:
+        clean = urllib.parse.unquote(raw_path.split("?")[0]).replace("\\", "/").lower()
+        if "/.." in clean or clean.startswith("/."):
+            return True
+        return any(clean == p or clean.startswith(p + "/") or clean.startswith(p) for p in BLOCKED_PATH_PREFIXES)
+
     def _send_json(self, code: int, payload: dict) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -156,42 +319,110 @@ class TordFitHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json(self) -> dict:
+    def _read_json(self, max_bytes: int = MAX_JSON_BYTES) -> dict:
         length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > max_bytes:
+            raise ValueError("حجم درخواست بیش از حد مجاز است.")
         body = self.rfile.read(length) if length > 0 else b"{}"
         return json.loads(body.decode("utf-8"))
 
-    def _is_authed(self) -> bool:
+    def _get_token(self) -> str:
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
+            return ""
+        return auth[7:].strip()
+
+    def _is_authed(self) -> bool:
+        token = self._get_token()
+        if not token:
             return False
-        token = auth[7:].strip()
-        return token in ACTIVE_TOKENS
+        sess = ACTIVE_SESSIONS.get(token)
+        if not sess:
+            return False
+        if time.time() > sess["expiresAt"]:
+            ACTIVE_SESSIONS.pop(token, None)
+            return False
+        return True
+
+    def _client_ip(self) -> str:
+        return self.client_address[0] if self.client_address else "unknown"
+
+    def _is_locked_out(self, ip: str) -> int:
+        rec = FAILED_LOGINS.get(ip)
+        if not rec:
+            return 0
+        rem = int(rec.get("lockedUntil", 0) - time.time())
+        if rem > 0:
+            return rem
+        if rec.get("lockedUntil", 0):
+            FAILED_LOGINS.pop(ip, None)
+        return 0
+
+    def _record_login_failure(self, ip: str) -> None:
+        rec = FAILED_LOGINS.setdefault(ip, {"count": 0, "lockedUntil": 0})
+        rec["count"] += 1
+        if rec["count"] >= MAX_LOGIN_ATTEMPTS:
+            rec["lockedUntil"] = time.time() + LOGIN_LOCKOUT_SECONDS
+
+    def do_HEAD(self) -> None:
+        if not self._host_allowed() or self._is_blocked_path(self.path):
+            self.send_response(403)
+            self.end_headers()
+            return
+        super().do_HEAD()
 
     def do_GET(self) -> None:
+        if not self._host_allowed():
+            return self._send_json(403, {"ok": False, "error": "Forbidden host"})
         if self.path.startswith("/api/health"):
             return self._send_json(200, {"ok": True, "mode": "server"})
+        if self.path.startswith("/api/session"):
+            if not self._is_authed():
+                return self._send_json(401, {"ok": False})
+            sess = ACTIVE_SESSIONS[self._get_token()]
+            return self._send_json(200, {"ok": True, "username": sess["username"]})
+        if self._is_blocked_path(self.path):
+            return self._send_json(403, {"ok": False, "error": "Access denied"})
         super().do_GET()
 
     def do_POST(self) -> None:
+        if not self._host_allowed() or not self._origin_allowed():
+            return self._send_json(403, {"ok": False, "error": "Forbidden origin"})
         path = self.path.split("?")[0]
 
         if path == "/api/login":
+            ip = self._client_ip()
+            wait_sec = self._is_locked_out(ip)
+            if wait_sec > 0:
+                return self._send_json(429, {"ok": False, "error": f"تلاش ناموفق زیاد؛ {wait_sec} ثانیه صبر کنید."})
             try:
-                body = self._read_json()
+                body = self._read_json(4096)
                 auth = ensure_auth_file()
-                u_ok = hmac.compare_digest(str(body.get("username", "")), str(auth.get("username", "")))
-                pw_raw = body.get("passwordHash") or sha256_hex(str(body.get("password", "")))
-                p_ok = hmac.compare_digest(str(pw_raw), str(auth.get("passwordHash", "")))
+                username = str(body.get("username", "")).strip()
+                password = str(body.get("password", ""))
+                u_ok = hmac.compare_digest(username, str(auth.get("username", "")))
+                p_ok = verify_password(password, auth)
                 if not (u_ok and p_ok):
+                    self._record_login_failure(ip)
                     return self._send_json(401, {"ok": False, "error": "نام کاربری یا رمز عبور اشتباه است."})
-                token = secrets.token_hex(24)
-                ACTIVE_TOKENS.add(token)
+                FAILED_LOGINS.pop(ip, None)
+                if auth.get("algo") != "pbkdf2_sha256":
+                    save_auth(username, password)
+                token = secrets.token_urlsafe(32)
+                ACTIVE_SESSIONS[token] = {"username": auth["username"], "expiresAt": time.time() + SESSION_TTL_SECONDS}
                 return self._send_json(200, {"ok": True, "token": token, "username": auth["username"]})
             except Exception as exc:
                 return self._send_json(400, {"ok": False, "error": str(exc)})
 
+        if path == "/api/logout":
+            token = self._get_token()
+            if token:
+                ACTIVE_SESSIONS.pop(token, None)
+            return self._send_json(200, {"ok": True})
+
         if path == "/api/sync-reviews":
+            if not self._is_authed():
+                return self._send_json(401, {"ok": False, "error": "نیاز به ورود ادمین"})
             try:
                 return self._send_json(200, sync_reviews_to_files())
             except Exception as exc:
@@ -201,59 +432,72 @@ class TordFitHandler(http.server.SimpleHTTPRequestHandler):
             if not self._is_authed():
                 return self._send_json(401, {"ok": False, "error": "نیاز به ورود ادمین"})
             try:
-                body = self._read_json()
+                body = self._read_json(MAX_JSON_BYTES)
                 dataset = body.get("dataset")
-                if not isinstance(dataset, dict) or "products" not in dataset or "categories" not in dataset:
+                if not isinstance(dataset, dict) or not isinstance(dataset.get("products"), list) or not isinstance(dataset.get("categories"), list):
                     return self._send_json(400, {"ok": False, "error": "ساختار دیتا نامعتبر است."})
                 write_dataset(dataset)
                 return self._send_json(200, {"ok": True, "savedAt": dt.datetime.now().strftime("%Y-%m-%d %H:%M")})
             except Exception as exc:
-                return self._send_json(500, {"ok": False, "error": str(exc)})
+                return self._send_json(400, {"ok": False, "error": str(exc)})
 
         if path == "/api/upload-image":
             if not self._is_authed():
                 return self._send_json(401, {"ok": False, "error": "نیاز به ورود ادمین"})
             try:
-                body = self._read_json()
+                body = self._read_json(MAX_IMAGE_BYTES)
                 data_url = str(body.get("dataUrl", ""))
-                m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", data_url, re.S)
+                m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$", data_url)
                 if not m:
                     return self._send_json(400, {"ok": False, "error": "فرمت تصویر پشتیبانی نمی‌شود."})
-                ext = "jpg" if m.group(1) in ("jpeg", "jpg") else m.group(1)
-                raw = base64.b64decode(m.group(2))
+                raw = base64.b64decode(m.group(2), validate=True)
+                ext = detect_image_ext(raw)
+                if not ext:
+                    return self._send_json(400, {"ok": False, "error": "محتوای فایل تصویر معتبر نیست."})
                 os.makedirs(UPLOAD_DIR, exist_ok=True)
-                fname = f"item-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.{ext}"
-                with open(os.path.join(UPLOAD_DIR, fname), "wb") as f:
+                fname = f"item-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}.{ext}"
+                out_path = os.path.join(UPLOAD_DIR, fname)
+                with open(out_path, "wb") as f:
                     f.write(raw)
                 return self._send_json(200, {"ok": True, "path": f"assets/images/uploads/{fname}"})
             except Exception as exc:
-                return self._send_json(500, {"ok": False, "error": str(exc)})
+                return self._send_json(400, {"ok": False, "error": str(exc)})
 
         if path == "/api/change-credentials":
             if not self._is_authed():
                 return self._send_json(401, {"ok": False, "error": "نیاز به ورود ادمین"})
             try:
-                body = self._read_json()
+                body = self._read_json(4096)
+                auth = ensure_auth_file()
+                current_pw = str(body.get("currentPassword", ""))
                 username = str(body.get("username", "")).strip()
-                pw_hash = str(body.get("passwordHash", "")).strip()
-                if len(username) < 3 or len(pw_hash) != 64:
-                    return self._send_json(400, {"ok": False, "error": "اطلاعات کاربری نامعتبر است."})
-                with open(AUTH_FILE, "w", encoding="utf-8") as f:
-                    json.dump({"username": username, "passwordHash": pw_hash}, f, ensure_ascii=False, indent=2)
-                return self._send_json(200, {"ok": True, "username": username})
+                new_pw = str(body.get("newPassword", ""))
+                if not verify_password(current_pw, auth):
+                    return self._send_json(403, {"ok": False, "error": "رمز عبور فعلی اشتباه است."})
+                if len(username) < 3 or len(new_pw) < 8:
+                    return self._send_json(400, {"ok": False, "error": "نام کاربری حداقل ۳ و رمز جدید حداقل ۸ کاراکتر باشد."})
+                save_auth(username, new_pw)
+                ACTIVE_SESSIONS.clear()
+                new_token = secrets.token_urlsafe(32)
+                ACTIVE_SESSIONS[new_token] = {"username": username, "expiresAt": time.time() + SESSION_TTL_SECONDS}
+                return self._send_json(200, {"ok": True, "username": username, "token": new_token})
             except Exception as exc:
-                return self._send_json(500, {"ok": False, "error": str(exc)})
+                return self._send_json(400, {"ok": False, "error": str(exc)})
 
         return self._send_json(404, {"ok": False, "error": "Not found"})
 
 
 def main() -> None:
+    if "--set-password" in sys.argv:
+        cli_set_password()
+        return
+
     if "--serve" in sys.argv:
         ensure_auth_file()
         port = 8080
         handler = functools.partial(TordFitHandler, directory=BASE_DIR)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
-        print(f"Tord Fit running at http://127.0.0.1:{port} (Admin: /admin.html | API enabled)")
+        print(f"Tord Fit running at http://127.0.0.1:{port} (Admin: /admin.html | Hardened loopback API)")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

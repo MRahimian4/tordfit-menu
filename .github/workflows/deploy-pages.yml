@@ -23,12 +23,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Build public-only static artifact (exclude admin & internal files)
+        run: |
+          mkdir -p _site/data _site/assets/css _site/assets/js
+          cp index.html qr-poster.html .nojekyll _site/
+          cp data/menu-data.js data/menu-data.json _site/data/
+          cp assets/css/styles.css _site/assets/css/
+          cp assets/js/app.js _site/assets/js/
+          cp -r assets/fonts assets/images assets/logo assets/vendor assets/qr _site/assets/
+          # Safety check: guarantee zero admin/auth/script files are published
+          rm -f _site/admin.html _site/assets/js/admin.js _site/assets/css/admin.css _site/sync_snappfood_reviews.py _site/data/admin-auth*.json
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: '_site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

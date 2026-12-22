@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0b0c10" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="referrer" content="no-referrer" />
   <title>پنل مدیریت منو | سوخاری ترد فیت</title>
   <link rel="icon" type="image/png" href="assets/logo/favicon-128.png" />
   <link rel="stylesheet" href="assets/css/admin.css" />
@@ -19,7 +21,12 @@
     <form id="loginForm" class="login-card glass">
       <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" class="login-emblem" />
       <h1>مدیریت منوی ترد فیت</h1>
-      <p class="login-sub">برای ویرایش غذاها، قیمت‌ها، تصاویر و اطلاعات شعبه وارد شوید.</p>
+      <p class="login-sub">برای ویرایش غذاها، قیمت‌ها، اطلاعات سایت، لوکیشن و تنظیمات وارد شوید.</p>
+
+      <div id="serverLockNotice" class="hint-box hidden" style="text-align:right;margin-bottom:14px;border-color:rgba(255,90,31,0.45);background:rgba(255,90,31,0.12)">
+        <strong>دسترسی مسدود (حفاظت امنیتی):</strong>
+        پنل مدیریت فقط روی سرور لوکال احراز هویت‌شده اجرا می‌شود و روی هاست عمومی فعال نیست. برای مدیریت منو، روی سیستم خودتان دستور <code>python sync_snappfood_reviews.py --serve</code> را اجرا و آدرس <code>http://127.0.0.1:8080/admin.html</code> را باز کنید.
+      </div>
 
       <div class="field">
         <label for="loginUser">نام کاربری</label>
@@ -32,7 +39,7 @@
       </div>
 
       <p id="loginError" class="error-msg hidden"></p>
-      <button type="submit" class="btn btn-primary full-w">ورود به پنل مدیریت</button>
+      <button type="submit" id="loginSubmitBtn" class="btn btn-primary full-w">ورود به پنل مدیریت</button>
       <a href="index.html" class="back-menu-link">بازگشت به منوی مشتریان</a>
     </form>
   </section>
@@ -44,7 +51,7 @@
         <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" />
         <div>
           <strong>پنل مدیریت ترد فیت</strong>
-          <small id="modeBadge">در حال تشخیص حالت ذخیره...</small>
+          <small id="modeBadge">سرور لوکال امن (ذخیره دائمی روی فایل‌ها)</small>
         </div>
       </div>
 
@@ -59,7 +66,7 @@
     <nav class="admin-tabs glass" id="adminTabs">
       <button type="button" class="a-tab active" data-tab="items">غذاها و قیمت‌ها</button>
       <button type="button" class="a-tab" data-tab="categories">دسته‌بندی‌ها</button>
-      <button type="button" class="a-tab" data-tab="vendor">اطلاعات شعبه و QR</button>
+      <button type="button" class="a-tab" data-tab="vendor">اطلاعات سایت و لوکیشن</button>
       <button type="button" class="a-tab" data-tab="reviews">همگام‌سازی نظرات</button>
       <button type="button" class="a-tab" data-tab="settings">امنیت و خروجی</button>
     </nav>
@@ -89,13 +96,14 @@
         </div>
       </section>
 
-      <!-- Tab: Vendor Info & QR -->
+      <!-- Tab: Vendor Info, Site Settings, Location & QR -->
       <section id="tab-vendor" class="tab-pane hidden">
         <div class="glass panel-box">
-          <h3>اطلاعات شعبه و تنظیمات QR Code</h3>
-          <div class="form-grid" id="vendorForm"></div>
-          <div class="panel-actions">
-            <button type="button" id="saveVendorBtn" class="btn btn-primary">ذخیره اطلاعات شعبه</button>
+          <h3>اطلاعات کامل سایت، برند، لوکیشن و تنظیمات شعبه</h3>
+          <p class="muted-txt" style="margin-bottom:14px">تمامی این بخش‌ها (هویت برند، تصاویر هدر و لوگو، لوکیشن و مختصات نقشه، لینک‌های مسیریابی، شماره تماس، ساعت کاری، هزینه بسته‌بندی، نوار متحرک و QR) مستقیماً روی منوی مشتریان اعمال می‌شوند.</p>
+          <div id="vendorForm"></div>
+          <div class="panel-actions" style="margin-top:16px">
+            <button type="button" id="saveVendorBtn" class="btn btn-primary">ذخیره اطلاعات سایت و لوکیشن</button>
           </div>
         </div>
       </section>
@@ -120,24 +128,33 @@
         <div class="settings-grid">
           <div class="glass panel-box">
             <h3>تغییر نام کاربری و رمز عبور</h3>
+            <p class="muted-txt">رمز عبور با الگوریتم امن <code>PBKDF2-HMAC-SHA256</code> و Salt تصادفی در فایل محلی <code>data/admin-auth.json</code> ذخیره می‌شود و هرگز روی گیت‌هاب آپلود نمی‌شود.</p>
             <div class="field">
-              <label for="newUsername">نام کاربری جدید</label>
-              <input id="newUsername" type="text" dir="ltr" />
+              <label for="currentPassword">رمز عبور فعلی</label>
+              <input id="currentPassword" type="password" dir="ltr" autocomplete="current-password" placeholder="••••••••" />
             </div>
             <div class="field">
-              <label for="newPassword">رمز عبور جدید</label>
-              <input id="newPassword" type="password" dir="ltr" placeholder="حداقل ۴ کاراکتر" />
+              <label for="newUsername">نام کاربری جدید</label>
+              <input id="newUsername" type="text" dir="ltr" autocomplete="username" />
+            </div>
+            <div class="field">
+              <label for="newPassword">رمز عبور جدید (حداقل ۸ کاراکتر)</label>
+              <input id="newPassword" type="password" dir="ltr" autocomplete="new-password" placeholder="حداقل ۸ کاراکتر قوی" />
+            </div>
+            <div class="field">
+              <label for="confirmPassword">تکرار رمز عبور جدید</label>
+              <input id="confirmPassword" type="password" dir="ltr" autocomplete="new-password" placeholder="تکرار رمز عبور جدید" />
             </div>
             <button type="button" id="saveCredsBtn" class="btn btn-primary">ذخیره رمز جدید</button>
           </div>
 
           <div class="glass panel-box">
-            <h3>خروجی و پشتیبان‌گیری منو</h3>
-            <p class="muted-txt">اگر منو را روی هاست استاتیک (مثل GitHub Pages یا Netlify) قرار داده‌اید، بعد از ویرایش‌ها فایل `menu-data.js` را دانلود و جایگزین کنید تا برای همه مشتریان نمایش داده شود.</p>
+            <h3>خروجی، پشتیبان‌گیری و وضعیت امنیتی</h3>
+            <p class="muted-txt">بعد از ذخیره تغییرات در سرور لوکال، می‌توانید فایل‌های <code>data/menu-data.js</code> و <code>data/menu-data.json</code> را مستقیم <code>git commit</code> و <code>push</code> کنید یا از دکمه‌های زیر نسخه پشتیبان بگیرید.</p>
             <div class="export-stack">
               <button type="button" id="exportJsBtn" class="btn btn-primary">دانلود data/menu-data.js</button>
               <button type="button" id="exportJsonBtn" class="btn btn-glass">دانلود data/menu-data.json</button>
-              <button type="button" id="resetDefaultBtn" class="btn btn-danger-ghost">بازگردانی به فایل اولیه (حذف تغییرات مرورگر)</button>
+              <button type="button" id="resetDefaultBtn" class="btn btn-danger-ghost">بازخوانی دوباره از فایل‌های دیسک</button>
             </div>
           </div>
         </div>

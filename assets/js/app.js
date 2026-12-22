@@ -72,6 +72,18 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
 
+  const safeUrl = (u, fallback = '') => {
+    const val = String(u ?? '').trim();
+    if (!val) return fallback;
+    if (/^(assets\/|\.\/assets\/)/i.test(val) && !val.includes('..')) return val;
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(val)) return val;
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+    } catch { /* ignore */ }
+    return fallback;
+  };
+
   const state = {
     categoryId: 'ALL',
     filterChip: 'all',
@@ -159,6 +171,45 @@
     const areaPill = $('.area-pill');
     if (areaPill) areaPill.textContent = `شعبه ${v.area || 'بنی‌هاشم'}`;
     $('.title-fa').textContent = v.nameFa || 'سوخاری ترد فیت';
+    if (v.brandEn) {
+      const parts = String(v.brandEn).trim().split(/\s+/);
+      const first = escapeHtml(parts[0] || 'TORD');
+      const rest = escapeHtml(parts.slice(1).join(' ') || '');
+      const titleEn = $('.title-en');
+      if (titleEn) titleEn.innerHTML = rest ? `${first} <span>${rest}</span>` : first;
+      const brandEn = $('.brand-en');
+      if (brandEn) brandEn.innerHTML = rest ? `${first} <em>${rest}</em>` : first;
+    }
+    if (v.brandFa) {
+      const brandFa = $('.brand-fa');
+      if (brandFa) brandFa.textContent = v.nameFa || v.brandFa;
+    }
+    if (v.siteDescription) {
+      const metaDesc = document.querySelector('meta[name="description"]');
+      if (metaDesc) metaDesc.setAttribute('content', v.siteDescription);
+    }
+    const logoUrl = safeUrl(v.logo, 'assets/logo/tordfit-emblem.png');
+    $$('.brand-emblem, .hero-emblem-large, .footer-emblem, .qr-card-emblem').forEach((img) => {
+      img.src = logoUrl;
+    });
+    const coverEl = $('#heroCoverImg');
+    if (coverEl && v.cover) coverEl.src = safeUrl(v.cover, 'assets/images/snappfood/vendor_cover_hero.jpg');
+    const marqueeTrack = $('.marquee-track');
+    if (marqueeTrack && Array.isArray(v.marqueeItems) && v.marqueeItems.length) {
+      const itemsHtml = v.marqueeItems
+        .map((t) => `<span>${escapeHtml(t)}</span>`)
+        .join('<span class="m-dot">✦</span>');
+      marqueeTrack.innerHTML = `${itemsHtml}<span class="m-dot">✦</span>${itemsHtml}`;
+    }
+    const footerTitle = $('.footer-title');
+    if (footerTitle) footerTitle.innerHTML = `${escapeHtml(v.nameFa || 'سوخاری ترد فیت')} — <span dir="ltr">${escapeHtml((v.brandEn || 'TORD FIT').toUpperCase())}</span>`;
+    const footerSub = $('.footer-sub');
+    if (footerSub) footerSub.textContent = `${v.tagline || 'کلیه سوخاری‌ها با مرغ سمین ارائه می‌گردد'} • شعبه ${v.area || 'بنی‌هاشم'}`;
+    const footerNote = $('.footer-note');
+    if (footerNote && v.footerNote) footerNote.textContent = v.footerNote;
+    const bentoHeading = $('.info-bento .bento-card h3');
+    if (bentoHeading) bentoHeading.textContent = `شعبه ${v.area || 'بنی‌هاشم'}`;
+
     $('#heroTagline').textContent = v.tagline || 'کلیه سوخاری‌ها با مرغ سمین ارائه می‌گردد';
     $('#heroAddress').querySelector('span').textContent = `${v.city}، ${v.area} — ${v.address}`;
     $('#heroReviewsBtnText').textContent = `نظرات مشتریان (${toFa(v.rating.reviewCount)})`;
@@ -178,20 +229,36 @@
       .map((s) => `<span class="service-chip"><span>${escapeHtml(s.label)}:</span> <strong>${escapeHtml(s.val)}</strong></span>`)
       .join('');
 
+    const currency = DATA.source?.currency || 'تومان';
+    const packagingVal = v.packagingNote || (v.hasPackaging ? 'دارد' : 'رایگان / بدون هزینه');
     const quick = [
       ['آدرس دقیق', v.address],
       ['محدوده', `${v.city} — ${v.area}`],
       ['ساعت کاری', `همه‌روزه ${status.hours}`],
-      ['حداقل سفارش', `${formatPrice(v.minOrder)} تومان`],
-      ['هزینه بسته‌بندی', v.hasPackaging ? 'دارد' : 'رایگان / بدون هزینه'],
+      ['حداقل سفارش', `${formatPrice(v.minOrder)} ${currency}`],
+      ['هزینه بسته‌بندی', packagingVal],
       ['سرویس ارسال', (v.deliveryServices || []).map((d) => d.title).join(' و ')],
     ];
+    if (v.phone) quick.push(['شماره تماس', v.phone]);
+    if (v.paymentTypes?.length) quick.push(['روش‌های پرداخت', v.paymentTypes.join('، ')]);
     $('#quickInfoList').innerHTML = quick
       .map(([k, val]) => `<li><span class="i-lbl">${escapeHtml(k)}</span><span class="i-val">${escapeHtml(val)}</span></li>`)
       .join('');
 
-    if (v.latitude && v.longitude) {
-      $('#mapGoogleLink').href = `https://www.google.com/maps?q=${v.latitude},${v.longitude}`;
+    const mapUrl = safeUrl(v.googleMapsUrl) || (v.latitude && v.longitude ? `https://www.google.com/maps?q=${v.latitude},${v.longitude}` : '');
+    if (mapUrl) $('#mapGoogleLink').href = mapUrl;
+    const bentoActions = $('.bento-actions');
+    if (bentoActions) {
+      const extraBtns = [];
+      const neshan = safeUrl(v.neshanUrl);
+      const balad = safeUrl(v.baladUrl);
+      const insta = safeUrl(v.instagram);
+      if (neshan) extraBtns.push(`<a href="${escapeHtml(neshan)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی نشان</a>`);
+      if (balad) extraBtns.push(`<a href="${escapeHtml(balad)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی بلد</a>`);
+      if (insta) extraBtns.push(`<a href="${escapeHtml(insta)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">اینستاگرام</a>`);
+      bentoActions.innerHTML =
+        (mapUrl ? `<a id="mapGoogleLink" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی Google Maps</a>` : '') +
+        extraBtns.join('');
     }
 
     $('#ratingMiniSummary').innerHTML = buildRatingSummaryHtml();

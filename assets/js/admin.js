@@ -1,20 +1,15 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   TORD FIT | پنل مدیریت منو (Admin Panel)
-   Dual mode:
-     1. Server Mode (python sync_snappfood_reviews.py --serve): real auth + saves to disk
-     2. Static/Browser Mode: localStorage live preview + 1-click export menu-data.js/json
-   Default static credentials: admin / tordfit123 (changeable in Security tab)
+   TORD FIT | پنل مدیریت منو (Hardened Local-Only Admin Panel)
+   Security:
+     - ZERO hardcoded passwords or client-side auth fallbacks
+     - Requires hardened local Python server (python sync_snappfood_reviews.py --serve)
+     - Salted PBKDF2-HMAC-SHA256 verification & expiring sessions handled server-side
+     - Full URL sanitization & HTML escaping against XSS
+     - Full Site Info, Branding, Location, Maps, Hours, Delivery & QR editing
    ═══════════════════════════════════════════════════════════════════════════ */
 
 (() => {
   'use strict';
-
-  const DEFAULT_AUTH = {
-    username: 'admin',
-    // SHA-256('tordfit123') computed lazily on boot
-    passwordPlainFallback: 'tordfit123',
-    passwordHash: '',
-  };
 
   const FA = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
   const toFa = (v) => String(v ?? '').replace(/\d/g, (d) => FA[d]);
@@ -26,11 +21,23 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  const safeUrl = (u, fallback = '') => {
+    const val = String(u ?? '').trim();
+    if (!val) return fallback;
+    if (/^(assets\/|\.\/assets\/)/i.test(val) && !val.includes('..')) return val;
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(val)) return val;
+    try {
+      const parsed = new URL(val);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+    } catch { /* ignore */ }
+    return fallback;
+  };
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   let serverMode = false;
   let authToken = sessionStorage.getItem('tordfit_admin_token') || '';
+  let currentUser = '';
   let dataset = null;
   let editingAlias = null;
   let editingDraft = null;
@@ -41,49 +48,19 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
   }
 
-  async function sha256(str) {
-    const buf = new TextEncoder().encode(str);
-    const hash = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(hash))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-
-  async function getLocalAuth() {
-    try {
-      const saved = JSON.parse(localStorage.getItem('tordfit_admin_auth_v1') || 'null');
-      if (saved && saved.username && saved.passwordHash) return saved;
-    } catch { /* ignore */ }
-    if (!DEFAULT_AUTH.passwordHash) {
-      DEFAULT_AUTH.passwordHash = await sha256(DEFAULT_AUTH.passwordPlainFallback);
-    }
-    return { username: DEFAULT_AUTH.username, passwordHash: DEFAULT_AUTH.passwordHash };
-  }
-
-  function loadDataset() {
-    let base = JSON.parse(JSON.stringify(window.TORDFIT_DATA || { vendor: {}, categories: [], products: [], comments: [], source: {} }));
-    if (!serverMode) {
-      try {
-        const ov = JSON.parse(localStorage.getItem('tordfit_menu_override_v1') || 'null');
-        if (ov && Array.isArray(ov.products) && Array.isArray(ov.categories)) base = ov;
-      } catch { /* ignore */ }
-    }
-    try {
-      const synced = JSON.parse(localStorage.getItem('tordfit_reviews_sync_v1') || 'null');
-      if (!serverMode && synced && Array.isArray(synced.comments) && synced.rating) {
-        base.comments = synced.comments;
-        base.vendor.rating = synced.rating;
-        base.source = base.source || {};
-        base.source.lastReviewsSyncedAt = synced.syncedAt;
-      }
-    } catch { /* ignore */ }
-    dataset = base;
+  function isLocalhostOrigin() {
+    const h = (location.hostname || '').toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost';
   }
 
   async function detectServerMode() {
+    if (!isLocalhostOrigin()) {
+      serverMode = false;
+      return;
+    }
     try {
       const r = await fetch('/api/health', { cache: 'no-store' });
       if (r.ok) {
@@ -95,18 +72,53 @@
     }
   }
 
+  async function validateExistingSession() {
+    if (!serverMode || !authToken) return false;
+    try {
+      const r = await fetch('/api/session', {
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
+      if (!r.ok) return false;
+      const j = await r.json();
+      if (j && j.ok) {
+        currentUser = j.username || '';
+        return true;
+      }
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  async function loadDatasetFromDisk() {
+    try {
+      const r = await fetch('data/menu-data.json', { cache: 'no-store' });
+      if (r.ok) {
+        const fresh = await r.json();
+        if (fresh && Array.isArray(fresh.products) && Array.isArray(fresh.categories)) {
+          dataset = fresh;
+          return;
+        }
+      }
+    } catch { /* fallback to bundled script */ }
+    dataset = JSON.parse(
+      JSON.stringify(window.TORDFIT_DATA || { vendor: {}, categories: [], products: [], comments: [], source: {} })
+    );
+  }
+
   function updateModeBadge() {
     const el = $('#modeBadge');
-    if (serverMode) {
-      el.textContent = 'حالت سرور لوکال (ذخیره دائمی روی فایل‌ها)';
-    } else {
-      el.textContent = 'حالت مرورگر (ذخیره در مرورگر + خروجی فایل)';
-    }
+    el.textContent = serverMode
+      ? `سرور لوکال امن (${currentUser || 'admin'}) — ذخیره مستقیم روی فایل‌ها`
+      : 'غیرفعال (نیاز به اجرای سرور لوکال)';
   }
 
   async function persistDataset(silent = false) {
-    // Keep minFinalPrice/maxFinalPrice in sync with base prices
-    dataset.products.forEach((p) => {
+    if (!serverMode || !authToken) {
+      showToast('برای ذخیره تغییرات، ابتدا با سرور لوکال وارد شوید.');
+      return false;
+    }
+
+    (dataset.products || []).forEach((p) => {
       (p.variations || []).forEach((v) => {
         v.price = Math.max(0, Number(v.price || 0));
         v.finalPrice = v.price;
@@ -120,34 +132,40 @@
       p.maxDiscountRatio = 0;
     });
 
-    if (serverMode) {
-      try {
-        const r = await fetch('/api/save-menu', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({ dataset }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.ok) throw new Error(j.error || 'Save failed');
-        try { localStorage.removeItem('tordfit_menu_override_v1'); } catch { /* ignore */ }
-        if (!silent) showToast('تغییرات با موفقیت روی فایل‌های پروژه ذخیره شد.');
-        return true;
-      } catch (err) {
-        showToast('خطا در ذخیره روی سرور: ' + err.message);
+    try {
+      const r = await fetch('/api/save-menu', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ dataset }),
+      });
+      const j = await r.json();
+      if (r.status === 401) {
+        forceLogout('نشست شما منقضی شده است. دوباره وارد شوید.');
         return false;
       }
-    } else {
-      try {
-        localStorage.setItem('tordfit_menu_override_v1', JSON.stringify(dataset));
-        if (!silent) showToast('تغییرات در مرورگر ذخیره شد و فوراً در منو اعمال است.');
-        return true;
-      } catch {
-        showToast('حافظه مرورگر پر است (تصویر کوچک‌تر آپلود کنید یا از خروجی فایل استفاده کنید).');
-        return false;
-      }
+      if (!r.ok || !j.ok) throw new Error(j.error || 'خطا در ذخیره اطلاعات');
+      if (!silent) showToast('تغییرات با موفقیت روی فایل‌های پروژه ذخیره شد.');
+      return true;
+    } catch (err) {
+      showToast('خطا در ذخیره: ' + err.message);
+      return false;
+    }
+  }
+
+  function forceLogout(msg = '') {
+    sessionStorage.removeItem('tordfit_admin_token');
+    authToken = '';
+    currentUser = '';
+    $('#adminApp').classList.add('hidden');
+    $('#loginView').classList.remove('hidden');
+    $('#loginPass').value = '';
+    if (msg) {
+      const errEl = $('#loginError');
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
     }
   }
 
@@ -156,45 +174,41 @@
     e.preventDefault();
     const errEl = $('#loginError');
     errEl.classList.add('hidden');
+
+    if (!serverMode) {
+      errEl.textContent = 'پنل مدیریت روی هاست عمومی غیرفعال است.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
     const username = $('#loginUser').value.trim();
     const password = $('#loginPass').value;
-    const pwHash = await sha256(password);
 
-    if (serverMode) {
-      try {
-        const r = await fetch('/api/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, passwordHash: pwHash }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.ok) {
-          errEl.textContent = j.error || 'نام کاربری یا رمز عبور اشتباه است.';
-          errEl.classList.remove('hidden');
-          return;
-        }
-        authToken = j.token;
-        sessionStorage.setItem('tordfit_admin_token', authToken);
-        sessionStorage.setItem('tordfit_admin_logged_in', '1');
-        enterDashboard();
-      } catch {
-        errEl.textContent = 'خطا در ارتباط با سرور لوکال.';
-        errEl.classList.remove('hidden');
-      }
-    } else {
-      const auth = await getLocalAuth();
-      if (username !== auth.username || pwHash !== auth.passwordHash) {
-        errEl.textContent = 'نام کاربری یا رمز عبور اشتباه است.';
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        errEl.textContent = j.error || 'نام کاربری یا رمز عبور اشتباه است.';
         errEl.classList.remove('hidden');
         return;
       }
-      sessionStorage.setItem('tordfit_admin_logged_in', '1');
-      enterDashboard();
+      authToken = j.token;
+      currentUser = j.username || username;
+      sessionStorage.setItem('tordfit_admin_token', authToken);
+      $('#loginPass').value = '';
+      await enterDashboard();
+    } catch {
+      errEl.textContent = 'خطا در ارتباط با سرور لوکال.';
+      errEl.classList.remove('hidden');
     }
   }
 
-  function enterDashboard() {
-    loadDataset();
+  async function enterDashboard() {
+    await loadDatasetFromDisk();
     updateModeBadge();
     $('#loginView').classList.add('hidden');
     $('#adminApp').classList.remove('hidden');
@@ -203,7 +217,7 @@
     renderCategoriesTab();
     renderVendorTab();
     renderReviewsTab();
-    $('#newUsername').value = serverMode ? 'admin' : (JSON.parse(localStorage.getItem('tordfit_admin_auth_v1') || 'null')?.username || 'admin');
+    $('#newUsername').value = currentUser || 'admin';
   }
 
   // ─── Tabs ───
@@ -240,16 +254,18 @@
       return;
     }
 
+    const currency = esc(dataset.source?.currency || 'تومان');
     wrap.innerHTML = filtered.map((p) => {
       const vars = p.variations || [];
       const minP = vars.length ? Math.min(...vars.map((v) => v.price)) : 0;
       const maxP = vars.length ? Math.max(...vars.map((v) => v.price)) : 0;
-      const priceStr = minP === maxP ? `${formatPrice(minP)} تومان` : `${formatPrice(minP)} تا ${formatPrice(maxP)} تومان`;
+      const priceStr = minP === maxP ? `${formatPrice(minP)} ${currency}` : `${formatPrice(minP)} تا ${formatPrice(maxP)} ${currency}`;
       const allOff = vars.length > 0 && vars.every((v) => v.active === false);
+      const thumb = safeUrl(p.images?.[0], 'assets/images/snappfood/vendor_cover_hero.jpg');
 
       return `
         <div class="admin-item-row">
-          <img src="${esc(p.images?.[0] || 'assets/images/snappfood/vendor_cover_hero.jpg')}" alt="${esc(p.title)}" />
+          <img src="${esc(thumb)}" alt="${esc(p.title)}" />
           <div class="ai-info">
             <div class="ai-title">
               <span>${esc(p.title)}</span>
@@ -282,7 +298,6 @@
     if (idx < 0 || target < 0 || target >= dataset.products.length) return;
     const [item] = dataset.products.splice(idx, 1);
     dataset.products.splice(target, 0, item);
-    // Sync order inside its primary category too
     const cat = dataset.categories.find((c) => String(c.id) === String(item.primaryCategoryId));
     if (cat) {
       const ci = cat.productAliases.indexOf(alias);
@@ -355,7 +370,7 @@
   function renderEditorBody() {
     const d = editingDraft;
     const ingStr = (d.ingredients || []).join('، ');
-    const imgSrc = d.images?.[0] || 'assets/images/snappfood/vendor_cover_hero.jpg';
+    const imgSrc = safeUrl(d.images?.[0], 'assets/images/snappfood/vendor_cover_hero.jpg');
 
     $('#editorBody').innerHTML = `
       <div class="form-grid">
@@ -399,7 +414,7 @@
             <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
               <label class="btn btn-glass btn-sm" style="cursor:pointer">
                 آپلود تصویر از دستگاه
-                <input id="edImgFile" type="file" accept="image/*" hidden />
+                <input id="edImgFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
               </label>
               <label class="check-line" style="display:none"><input id="edRepImg" type="checkbox" ${d.isRepresentativeImage ? 'checked' : ''} /></label>
             </div>
@@ -416,7 +431,7 @@
           ${(d.variations || []).map((v, idx) => `
             <div class="var-edit-row" data-vidx="${idx}">
               <input type="text" class="v-title" value="${esc(v.title || '')}" placeholder="عنوان (مثلاً ۵۰۰ گرم یا خالی)" />
-              <input type="number" class="v-price" dir="ltr" value="${Number(v.price || 0)}" placeholder="قیمت (تومان)" />
+              <input type="number" class="v-price" dir="ltr" value="${Number(v.price || 0)}" placeholder="قیمت" />
               <label class="check-line"><input type="checkbox" class="v-active" ${v.active !== false ? 'checked' : ''} /> موجود</label>
               <button type="button" class="btn btn-danger-ghost btn-sm v-del">حذف</button>
             </div>
@@ -426,39 +441,18 @@
     `;
 
     $('#edImgUrl').addEventListener('input', (e) => {
-      const val = e.target.value.trim();
+      const val = safeUrl(e.target.value.trim());
       if (val) $('#edImgPreview').src = val;
     });
 
     $('#edImgFile').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = String(reader.result || '');
-        if (serverMode) {
-          try {
-            const r = await fetch('/api/upload-image', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-              body: JSON.stringify({ dataUrl }),
-            });
-            const j = await r.json();
-            if (r.ok && j.ok) {
-              $('#edImgUrl').value = j.path;
-              $('#edImgPreview').src = j.path;
-              showToast('تصویر در پوشه uploads ذخیره شد.');
-              return;
-            }
-          } catch { /* fallback to base64 */ }
-        }
-        // Static browser mode: compress to JPEG dataURL so localStorage stays light
-        const compressed = await compressImageDataUrl(dataUrl, 720, 0.8);
-        $('#edImgUrl').value = compressed;
-        $('#edImgPreview').src = compressed;
-        showToast('تصویر بارگذاری شد.');
-      };
-      reader.readAsDataURL(file);
+      const path = await uploadImageFile(file);
+      if (path) {
+        $('#edImgUrl').value = path;
+        $('#edImgPreview').src = path;
+      }
     });
 
     $('#edAddVarBtn').addEventListener('click', () => {
@@ -481,19 +475,30 @@
     });
   }
 
-  function compressImageDataUrl(dataUrl, maxDim = 720, quality = 0.8) {
+  async function uploadImageFile(file) {
     return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const c = document.createElement('canvas');
-        c.width = Math.round(img.width * scale);
-        c.height = Math.round(img.height * scale);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', quality));
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = String(reader.result || '');
+        try {
+          const r = await fetch('/api/upload-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+            body: JSON.stringify({ dataUrl }),
+          });
+          const j = await r.json();
+          if (r.ok && j.ok) {
+            showToast('تصویر در پوشه uploads ذخیره شد.');
+            resolve(j.path);
+            return;
+          }
+          showToast(j.error || 'خطا در آپلود تصویر.');
+        } catch {
+          showToast('خطا در ارسال تصویر به سرور.');
+        }
+        resolve('');
       };
-      img.onerror = () => resolve(dataUrl);
-      img.src = dataUrl;
+      reader.readAsDataURL(file);
     });
   }
 
@@ -511,7 +516,7 @@
     d.isBox = $('#edBox').checked;
     d.isCombo = $('#edCombo').checked;
     d.isWeighted = $('#edWeighted').checked;
-    const imgUrl = $('#edImgUrl').value.trim() || 'assets/images/snappfood/vendor_cover_hero.jpg';
+    const imgUrl = safeUrl($('#edImgUrl').value.trim(), 'assets/images/snappfood/vendor_cover_hero.jpg');
     d.images = [imgUrl, ...(d.images?.slice(1) || [])];
     d.isRepresentativeImage = $('#edRepImg').checked;
     d.variations = $$('.var-edit-row', $('#edVarsWrap')).map((row, idx) => {
@@ -618,33 +623,127 @@
     });
   }
 
-  // ─── Vendor Info & QR Tab ───
+  // ─── Full Site Info, Branding, Location, Maps, Operations & QR Tab ───
   function renderVendorTab() {
     const v = dataset.vendor || {};
+    const s = dataset.source || {};
     const sg = (v.scheduleGroups && v.scheduleGroups[0]) || { startHour: '11:30', stopHour: '23:15' };
+    const productTypesStr = (v.productTypes || []).join('، ');
+    const paymentTypesStr = (v.paymentTypes || []).join('، ');
+    const deliveryStr = (v.deliveryServices || []).map((d) => `${d.code}:${d.title}`).join('\n');
+    const marqueeStr = (v.marqueeItems || [
+      'TORD FIT • سوخاری ترد فیت',
+      'مرغ تازه سمین',
+      `شعبه ${v.area || 'بنی‌هاشم'}`,
+      'سس سیر و چیلی تای دست‌ساز',
+      'ترد باکس ۲ و ۴ نفره',
+      'بسته‌بندی رایگان',
+    ]).join('\n');
+    const mapPreview = safeUrl(v.googleMapsUrl) || (v.latitude && v.longitude ? `https://www.google.com/maps?q=${v.latitude},${v.longitude}` : '');
+
     $('#vendorForm').innerHTML = `
-      <div class="field"><label>نام فارسی رستوران</label><input id="vfNameFa" value="${esc(v.nameFa || '')}" /></div>
-      <div class="field"><label>نام انگلیسی برند</label><input id="vfBrandEn" dir="ltr" value="${esc(v.brandEn || '')}" /></div>
-      <div class="field full"><label>شعار بالای منو</label><input id="vfTagline" value="${esc(v.tagline || '')}" /></div>
-      <div class="field"><label>شهر</label><input id="vfCity" value="${esc(v.city || '')}" /></div>
-      <div class="field"><label>محدوده</label><input id="vfArea" value="${esc(v.area || '')}" /></div>
-      <div class="field full"><label>آدرس دقیق</label><input id="vfAddress" value="${esc(v.address || '')}" /></div>
-      <div class="field"><label>ساعت شروع</label><input id="vfStart" dir="ltr" value="${esc(sg.startHour)}" /></div>
-      <div class="field"><label>ساعت پایان</label><input id="vfStop" dir="ltr" value="${esc(sg.stopHour)}" /></div>
-      <div class="field"><label>حداقل سفارش (تومان)</label><input id="vfMinOrder" type="number" dir="ltr" value="${Number(v.minOrder || 0)}" /></div>
-      <div class="field">
-        <label>وضعیت دستی باز/بسته</label>
-        <select id="vfOpenMode">
-          <option value="" ${!v.manualOpenOverride ? 'selected' : ''}>اتوماتیک (طبق ساعت تهران)</option>
-          <option value="open" ${v.manualOpenOverride === 'open' ? 'selected' : ''}>همیشه باز</option>
-          <option value="closed" ${v.manualOpenOverride === 'closed' ? 'selected' : ''}>فعلاً بسته</option>
-        </select>
+      <h4 style="margin:4px 0 10px;color:var(--gold)">۱. هویت برند و اطلاعات اصلی سایت</h4>
+      <div class="form-grid" style="margin-bottom:22px">
+        <div class="field"><label>نام فارسی رستوران</label><input id="vfNameFa" value="${esc(v.nameFa || '')}" /></div>
+        <div class="field"><label>نام کوتاه فارسی برند</label><input id="vfBrandFa" value="${esc(v.brandFa || '')}" /></div>
+        <div class="field"><label>نام انگلیسی برند</label><input id="vfBrandEn" dir="ltr" value="${esc(v.brandEn || '')}" /></div>
+        <div class="field"><label>واحد پول نمایش قیمت</label><input id="vfCurrency" value="${esc(s.currency || 'تومان')}" /></div>
+        <div class="field full"><label>شعار بالای منو (Tagline)</label><input id="vfTagline" value="${esc(v.tagline || '')}" /></div>
+        <div class="field full"><label>توضیحات سایت (Meta Description / SEO)</label><input id="vfSiteDesc" value="${esc(v.siteDescription || '')}" placeholder="منوی دیجیتال سوخاری ترد فیت..." /></div>
+        <div class="field full"><label>یادداشت پایین سایت (Footer Note)</label><input id="vfFooterNote" value="${esc(v.footerNote || 'تمامی قیمت‌ها به تومان است.')}" /></div>
+        <div class="field">
+          <label>مسیر لوگوی اصلی</label>
+          <div style="display:flex;gap:8px">
+            <input id="vfLogo" dir="ltr" value="${esc(v.logo || 'assets/logo/tordfit-emblem.png')}" />
+            <label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfLogoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
+          </div>
+        </div>
+        <div class="field">
+          <label>مسیر تصویر کاور هیرو</label>
+          <div style="display:flex;gap:8px">
+            <input id="vfCover" dir="ltr" value="${esc(v.cover || 'assets/images/snappfood/vendor_cover_hero.jpg')}" />
+            <label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfCoverFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
+          </div>
+        </div>
+        <div class="field full">
+          <label>متن‌های نوار متحرک بالای منو (هر خط یک عبارت)</label>
+          <textarea id="vfMarquee" rows="3">${esc(marqueeStr)}</textarea>
+        </div>
       </div>
-      <div class="field full">
-        <label>لینک مقصد QR Code (آدرس سایت منو)</label>
-        <input id="vfQrUrl" type="url" dir="ltr" value="${esc(dataset.source?.qrUrl || '')}" placeholder="https://your-site.netlify.app/" />
+
+      <h4 style="margin:4px 0 10px;color:var(--gold)">۲. لوکیشن، آدرس، نقشه و راه‌های ارتباطی</h4>
+      <div class="form-grid" style="margin-bottom:22px">
+        <div class="field"><label>شهر</label><input id="vfCity" value="${esc(v.city || '')}" /></div>
+        <div class="field"><label>محدوده / نام شعبه</label><input id="vfArea" value="${esc(v.area || '')}" /></div>
+        <div class="field full"><label>آدرس دقیق پستی</label><input id="vfAddress" value="${esc(v.address || '')}" /></div>
+        <div class="field"><label>عرض جغرافیایی (Latitude)</label><input id="vfLat" type="number" step="any" dir="ltr" value="${esc(v.latitude ?? '')}" placeholder="35.744504" /></div>
+        <div class="field"><label>طول جغرافیایی (Longitude)</label><input id="vfLng" type="number" step="any" dir="ltr" value="${esc(v.longitude ?? '')}" placeholder="51.467832" /></div>
+        <div class="field full">
+          <label>لینک مستقیم Google Maps (اختیاری — اگر خالی باشد از مختصات ساخته می‌شود)</label>
+          <div style="display:flex;gap:8px">
+            <input id="vfGmapsUrl" type="url" dir="ltr" value="${esc(v.googleMapsUrl || '')}" placeholder="https://maps.google.com/..." />
+            ${mapPreview ? `<a id="vfMapPreview" href="${esc(mapPreview)}" target="_blank" rel="noopener" class="btn btn-glass btn-sm" style="white-space:nowrap">تست نقشه</a>` : ''}
+          </div>
+        </div>
+        <div class="field"><label>لینک مسیریابی نشان (اختیاری)</label><input id="vfNeshanUrl" type="url" dir="ltr" value="${esc(v.neshanUrl || '')}" placeholder="https://nshn.ir/..." /></div>
+        <div class="field"><label>لینک مسیریابی بلد (اختیاری)</label><input id="vfBaladUrl" type="url" dir="ltr" value="${esc(v.baladUrl || '')}" placeholder="https://balad.ir/..." /></div>
+        <div class="field"><label>شماره تماس شعبه (اختیاری)</label><input id="vfPhone" type="tel" dir="ltr" value="${esc(v.phone || '')}" placeholder="021-..." /></div>
+        <div class="field"><label>لینک اینستاگرام (اختیاری)</label><input id="vfInstagram" type="url" dir="ltr" value="${esc(v.instagram || '')}" placeholder="https://instagram.com/..." /></div>
+      </div>
+
+      <h4 style="margin:4px 0 10px;color:var(--gold)">۳. ساعت کاری، ارسال و شرایط سفارش</h4>
+      <div class="form-grid" style="margin-bottom:22px">
+        <div class="field"><label>ساعت شروع</label><input id="vfStart" dir="ltr" value="${esc(sg.startHour)}" /></div>
+        <div class="field"><label>ساعت پایان</label><input id="vfStop" dir="ltr" value="${esc(sg.stopHour)}" /></div>
+        <div class="field"><label>حداقل سفارش</label><input id="vfMinOrder" type="number" dir="ltr" value="${Number(v.minOrder || 0)}" /></div>
+        <div class="field">
+          <label>وضعیت دستی باز/بسته</label>
+          <select id="vfOpenMode">
+            <option value="" ${!v.manualOpenOverride ? 'selected' : ''}>اتوماتیک (طبق ساعت تهران)</option>
+            <option value="open" ${v.manualOpenOverride === 'open' ? 'selected' : ''}>همیشه باز</option>
+            <option value="closed" ${v.manualOpenOverride === 'closed' ? 'selected' : ''}>فعلاً بسته</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>هزینه بسته‌بندی</label>
+          <select id="vfHasPackaging">
+            <option value="false" ${!v.hasPackaging ? 'selected' : ''}>رایگان / بدون هزینه</option>
+            <option value="true" ${v.hasPackaging ? 'selected' : ''}>دارد</option>
+          </select>
+        </div>
+        <div class="field"><label>توضیح بسته‌بندی (اختیاری)</label><input id="vfPackagingNote" value="${esc(v.packagingNote || '')}" placeholder="مثلاً رایگان / ۲۰,۰۰۰ تومان" /></div>
+        <div class="field full"><label>نوع مجموعه (با کاما جدا کنید)</label><input id="vfProductTypes" value="${esc(productTypesStr)}" placeholder="فست فود، سوخاری، نوشیدنی" /></div>
+        <div class="field full"><label>روش‌های پرداخت (با کاما جدا کنید)</label><input id="vfPaymentTypes" value="${esc(paymentTypesStr)}" placeholder="آنلاین، اعتباری، حضوری" /></div>
+        <div class="field full">
+          <label>سرویس‌های تحویل (هر خط به فرمت <code>CODE:عنوان</code>)</label>
+          <textarea id="vfDelivery" rows="2" dir="ltr">${esc(deliveryStr)}</textarea>
+        </div>
+      </div>
+
+      <h4 style="margin:4px 0 10px;color:var(--gold)">۴. تنظیمات QR Code و منبع اسنپ‌فود</h4>
+      <div class="form-grid">
+        <div class="field full">
+          <label>لینک مقصد QR Code (آدرس زنده سایت منو)</label>
+          <input id="vfQrUrl" type="url" dir="ltr" value="${esc(s.qrUrl || '')}" placeholder="https://mrahimian4.github.io/tordfit-menu/" />
+        </div>
+        <div class="field"><label>کد شعبه اسنپ‌فود (vendorCode)</label><input id="vfVendorCode" dir="ltr" value="${esc(s.vendorCode || '')}" /></div>
+        <div class="field"><label>لینک منوی اسنپ‌فود (برای مرجع)</label><input id="vfSourceUrl" type="url" dir="ltr" value="${esc(s.url || '')}" /></div>
+        <div class="field full"><label>یادداشت منبع دیتا</label><input id="vfSourceNote" value="${esc(s.note || '')}" /></div>
       </div>
     `;
+
+    $('#vfLogoFile').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const path = await uploadImageFile(f);
+      if (path) $('#vfLogo').value = path;
+    });
+    $('#vfCoverFile').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const path = await uploadImageFile(f);
+      if (path) $('#vfCover').value = path;
+    });
   }
 
   async function saveVendorInfo() {
@@ -653,19 +752,63 @@
       showToast('لینک مقصد QR نباید به اسنپ‌فود اشاره کند.');
       return;
     }
-    const v = dataset.vendor;
+    const v = dataset.vendor || (dataset.vendor = {});
+    const s = dataset.source || (dataset.source = {});
+
     v.nameFa = $('#vfNameFa').value.trim();
+    v.brandFa = $('#vfBrandFa').value.trim();
     v.brandEn = $('#vfBrandEn').value.trim();
     v.tagline = $('#vfTagline').value.trim();
+    v.siteDescription = $('#vfSiteDesc').value.trim();
+    v.footerNote = $('#vfFooterNote').value.trim();
+    v.logo = safeUrl($('#vfLogo').value.trim(), 'assets/logo/tordfit-emblem.png');
+    v.cover = safeUrl($('#vfCover').value.trim(), 'assets/images/snappfood/vendor_cover_hero.jpg');
+    v.marqueeItems = $('#vfMarquee').value.split('\n').map((x) => x.trim()).filter(Boolean);
+
     v.city = $('#vfCity').value.trim();
     v.area = $('#vfArea').value.trim();
     v.address = $('#vfAddress').value.trim();
-    v.minOrder = Number($('#vfMinOrder').value || 0);
+    const lat = $('#vfLat').value.trim();
+    const lng = $('#vfLng').value.trim();
+    v.latitude = lat !== '' ? Number(lat) : null;
+    v.longitude = lng !== '' ? Number(lng) : null;
+    v.googleMapsUrl = safeUrl($('#vfGmapsUrl').value.trim());
+    v.neshanUrl = safeUrl($('#vfNeshanUrl').value.trim());
+    v.baladUrl = safeUrl($('#vfBaladUrl').value.trim());
+    v.phone = $('#vfPhone').value.trim();
+    v.instagram = safeUrl($('#vfInstagram').value.trim());
+
+    v.minOrder = Math.max(0, Number($('#vfMinOrder').value || 0));
     v.manualOpenOverride = $('#vfOpenMode').value;
-    v.scheduleGroups = [{ startHour: $('#vfStart').value.trim() || '11:30', stopHour: $('#vfStop').value.trim() || '23:15', weekdays: v.scheduleGroups?.[0]?.weekdays || [] }];
-    dataset.source = dataset.source || {};
-    dataset.source.qrUrl = qrUrl;
+    v.hasPackaging = $('#vfHasPackaging').value === 'true';
+    v.packagingNote = $('#vfPackagingNote').value.trim();
+    v.scheduleGroups = [{
+      startHour: $('#vfStart').value.trim() || '11:30',
+      stopHour: $('#vfStop').value.trim() || '23:15',
+      weekdays: v.scheduleGroups?.[0]?.weekdays || [],
+    }];
+    v.productTypes = $('#vfProductTypes').value.replace(/،/g, ',').split(',').map((x) => x.trim()).filter(Boolean);
+    v.paymentTypes = $('#vfPaymentTypes').value.replace(/،/g, ',').split(',').map((x) => x.trim()).filter(Boolean);
+    v.deliveryServices = $('#vfDelivery').value
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const idx = line.indexOf(':');
+        if (idx < 0) return { code: 'CUSTOM', title: line };
+        return { code: line.slice(0, idx).trim() || 'CUSTOM', title: line.slice(idx + 1).trim() };
+      })
+      .filter((d) => d.title);
+
+    s.currency = $('#vfCurrency').value.trim() || 'تومان';
+    s.qrUrl = safeUrl(qrUrl);
+    s.vendorCode = $('#vfVendorCode').value.trim();
+    s.url = safeUrl($('#vfSourceUrl').value.trim());
+    s.note = $('#vfSourceNote').value.trim();
+
     await persistDataset(false);
+    renderVendorTab();
+    renderItemsList();
   }
 
   // ─── Reviews Sync Tab ───
@@ -698,58 +841,26 @@
     btn.disabled = true;
     btn.textContent = 'در حال همگام‌سازی...';
     try {
-      const r = await fetch('/api/sync-reviews', { method: 'POST' });
-      if (r.ok) {
-        const j = await r.json();
-        if (j.ok) {
-          dataset.vendor.rating = j.rating;
-          dataset.comments = j.comments;
-          dataset.source.lastReviewsSyncedAt = j.syncedAt;
-          renderReviewsTab();
-          showToast(`${toFa(j.comments.length)} نظر از اسنپ‌فود همگام‌سازی و ذخیره شد.`);
-          btn.disabled = false;
-          btn.textContent = '↻ همگام‌سازی الان';
-          return;
-        }
+      const r = await fetch('/api/sync-reviews', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const j = await r.json();
+      if (r.status === 401) {
+        forceLogout('نشست شما منقضی شده است.');
+        return;
       }
-    } catch { /* try direct fetch */ }
-
-    try {
-      const code = dataset.source?.vendorCode || 'xd8vrw';
-      const q = 'client=WEBSITE&optionalClient=WEBSITE&deviceType=WEBSITE&appVersion=8.1.1';
-      const rv = (await (await fetch(`https://apigw.snappfood.ir/menu-read-model/vendor-review/${code}?${q}`)).json()).data || {};
-      const rating = {
-        scoreOutOf10: Number((rv.rate || 0).toFixed(2)),
-        scoreOutOf5: Number(((rv.rate || 0) / 2).toFixed(2)),
-        rateCount: Number(rv.rateCount || 0),
-        reviewCount: Number(rv.reviewCount || 0),
-        diversity: rv.rateDiversity || {},
-      };
-      const raw = [];
-      for (let page = 0; page < 50; page++) {
-        const batch = (await (await fetch(`https://snappfood.ir/mobile/v1/restaurant/vendor-comment?vendorCode=${code}&page=${page}&${q}`)).json()).data?.comments || [];
-        if (!batch.length) break;
-        raw.push(...batch);
+      if (r.ok && j.ok) {
+        dataset.vendor.rating = j.rating;
+        dataset.comments = j.comments;
+        dataset.source.lastReviewsSyncedAt = j.syncedAt;
+        renderReviewsTab();
+        showToast(`${toFa(j.comments.length)} نظر از اسنپ‌فود همگام‌سازی و ذخیره شد.`);
+      } else {
+        showToast(j.error || 'خطا در همگام‌سازی نظرات.');
       }
-      dataset.comments = raw.map((c) => ({
-        id: c.commentId,
-        date: c.date || '',
-        createdDate: c.createdDate || '',
-        sender: c.sender || 'کاربر اسنپ‌فود',
-        commentText: (c.commentText || '').trim(),
-        deliveryComment: (c.deliveryComment || '').trim(),
-        rate: Number(c.rate || c.rating || 0),
-        feeling: c.feeling || '',
-        expeditionType: c.expeditionType || '',
-        foods: (c.foods || []).map((f) => (f.title || '').trim()).filter(Boolean),
-        replies: (c.replies || []).map((rp) => ({ sender: 'مدیریت سوخاری تردفیت', text: (rp.commentText || rp.text || '').trim(), date: (rp.timestamp || rp.date || '').trim() })).filter((rp) => rp.text),
-      }));
-      dataset.vendor.rating = rating;
-      dataset.source.lastReviewsSyncedAt = new Date().toLocaleString('fa-IR');
-      await persistDataset(false);
-      renderReviewsTab();
     } catch {
-      showToast('به‌دلیل محدودیت CORS مرورگر، برای همگام‌سازی واقعی `python sync_snappfood_reviews.py` را اجرا کنید.');
+      showToast('خطا در ارتباط با سرور برای همگام‌سازی نظرات.');
     }
     btn.disabled = false;
     btn.textContent = '↻ همگام‌سازی الان';
@@ -767,34 +878,62 @@
   }
 
   async function saveCredentials() {
+    const currentPassword = $('#currentPassword').value;
     const username = $('#newUsername').value.trim();
-    const pass = $('#newPassword').value;
-    if (username.length < 3 || pass.length < 4) {
-      showToast('نام کاربری حداقل ۳ و رمز عبور حداقل ۴ کاراکتر باشد.');
+    const newPassword = $('#newPassword').value;
+    const confirmPassword = $('#confirmPassword').value;
+
+    if (!currentPassword) {
+      showToast('رمز عبور فعلی را وارد کنید.');
       return;
     }
-    const passwordHash = await sha256(pass);
-    if (serverMode) {
+    if (username.length < 3 || newPassword.length < 8) {
+      showToast('نام کاربری حداقل ۳ و رمز جدید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('رمز عبور جدید و تکرار آن مطابقت ندارند.');
+      return;
+    }
+
+    try {
       const r = await fetch('/api/change-credentials', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ username, passwordHash }),
+        body: JSON.stringify({ currentPassword, username, newPassword }),
       });
-      if (r.ok) {
-        showToast('نام کاربری و رمز عبور روی سرور به‌روز شد.');
+      const j = await r.json();
+      if (r.ok && j.ok) {
+        currentUser = j.username || username;
+        if (j.token) {
+          authToken = j.token;
+          sessionStorage.setItem('tordfit_admin_token', authToken);
+        }
+        updateModeBadge();
+        showToast('نام کاربری و رمز عبور با موفقیت به‌روز شد.');
+        $('#currentPassword').value = '';
+        $('#newPassword').value = '';
+        $('#confirmPassword').value = '';
       } else {
-        showToast('خطا در تغییر رمز عبور.');
+        showToast(j.error || 'خطا در تغییر رمز عبور.');
       }
-    } else {
-      localStorage.setItem('tordfit_admin_auth_v1', JSON.stringify({ username, passwordHash }));
-      showToast('نام کاربری و رمز عبور جدید در مرورگر ذخیره شد.');
+    } catch {
+      showToast('خطا در ارتباط با سرور.');
     }
-    $('#newPassword').value = '';
   }
 
   // ─── Bind Events & Boot ───
   async function init() {
     await detectServerMode();
+
+    if (!serverMode) {
+      $('#serverLockNotice').classList.remove('hidden');
+      $('#loginUser').disabled = true;
+      $('#loginPass').disabled = true;
+      $('#loginSubmitBtn').disabled = true;
+      return;
+    }
+
     $('#loginForm').addEventListener('submit', handleLogin);
     $$('.a-tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('#itemSearch').addEventListener('input', renderItemsList);
@@ -823,29 +962,27 @@
     $('#exportJsonBtn').addEventListener('click', () => {
       downloadFile(JSON.stringify(dataset, null, 2), 'menu-data.json', 'application/json;charset=utf-8');
     });
-    $('#resetDefaultBtn').addEventListener('click', () => {
-      if (!confirm('تمام تغییرات ذخیره شده در مرورگر پاک و فایل اصلی بارگذاری شود؟')) return;
-      localStorage.removeItem('tordfit_menu_override_v1');
-      localStorage.removeItem('tordfit_reviews_sync_v1');
-      loadDataset();
+    $('#resetDefaultBtn').addEventListener('click', async () => {
+      await loadDatasetFromDisk();
       renderCategoryFilter();
       renderItemsList();
       renderCategoriesTab();
       renderVendorTab();
       renderReviewsTab();
-      showToast('دیتای اولیه بازیابی شد.');
+      showToast('دیتا دوباره از فایل‌های دیسک خوانده شد.');
     });
-    $('#logoutBtn').addEventListener('click', () => {
-      sessionStorage.removeItem('tordfit_admin_logged_in');
-      sessionStorage.removeItem('tordfit_admin_token');
-      authToken = '';
-      $('#adminApp').classList.add('hidden');
-      $('#loginView').classList.remove('hidden');
-      $('#loginPass').value = '';
+    $('#logoutBtn').addEventListener('click', async () => {
+      try {
+        await fetch('/api/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+      } catch { /* ignore */ }
+      forceLogout();
     });
 
-    if (sessionStorage.getItem('tordfit_admin_logged_in') === '1' && (!serverMode || authToken)) {
-      enterDashboard();
+    if (await validateExistingSession()) {
+      await enterDashboard();
     }
   }
 
