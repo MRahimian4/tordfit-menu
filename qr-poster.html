@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>پوستر QR شیشه مغازه | سوخاری ترد فیت</title>
+  <link rel="icon" type="image/png" href="assets/logo/favicon-128.png" />
+  <style>
+    @font-face { font-family: 'Vazirmatn'; src: url('assets/fonts/Vazirmatn.woff2') format('woff2'); font-weight: 100 900; }
+    @font-face { font-family: 'Outfit'; src: url('assets/fonts/Outfit.woff2') format('woff2'); font-weight: 100 900; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Vazirmatn', 'Outfit', Tahoma, sans-serif;
+      background: radial-gradient(circle at 20% 10%, rgba(255, 90, 31, 0.18), transparent 45%), #090a0f;
+      color: #f7f4ee;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px;
+      gap: 22px;
+    }
+    .toolbar {
+      width: 100%;
+      max-width: 560px;
+      padding: 16px 18px;
+      border-radius: 20px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.14);
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 220px; }
+    label { font-size: 0.78rem; color: rgba(255,245,223,0.85); font-weight: 600; }
+    input, select {
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(0,0,0,0.38);
+      color: #fff;
+      font-family: inherit;
+    }
+    button, .back-link {
+      padding: 10px 18px;
+      border-radius: 999px;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 800;
+      text-decoration: none;
+      font-size: 0.88rem;
+    }
+    .btn-primary { background: linear-gradient(135deg, #ff5a1f, #ff8c00, #ffc93c); color: #140d04; }
+    .back-link { background: rgba(255,255,255,0.09); color: #fff; border: 1px solid rgba(255,255,255,0.16); }
+
+    .poster {
+      width: 100%;
+      max-width: 480px;
+      aspect-ratio: 3 / 4;
+      border-radius: 34px;
+      padding: 36px 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      border: 3px solid rgba(255, 201, 60, 0.45);
+      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.62);
+    }
+    .poster.dark {
+      background: radial-gradient(circle at 50% 0%, rgba(255, 115, 0, 0.34), transparent 52%), #0b0c12;
+      color: #fff5df;
+    }
+    .poster.light {
+      background: #ffffff;
+      color: #12141a;
+      border-color: #111827;
+    }
+    .brand-head { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .brand-head img { width: 92px; height: 92px; object-fit: contain; }
+    .brand-head strong { font-family: 'Outfit', sans-serif; font-size: 2.3rem; font-weight: 800; letter-spacing: 0.08em; line-height: 1; }
+    .brand-head strong span { color: #ffc93c; }
+    .poster.light .brand-head strong span { color: #ea580c; }
+    .brand-head span.fa { font-size: 1.15rem; font-weight: 700; opacity: 0.9; }
+    .brand-head small { font-size: 0.85rem; opacity: 0.72; }
+
+    .qr-box {
+      position: relative;
+      width: 268px;
+      height: 268px;
+      padding: 16px;
+      border-radius: 26px;
+      background: #ffffff;
+      border: 2px solid #e5e7eb;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+    }
+    .qr-box svg { width: 100%; height: 100%; display: block; }
+    .qr-center {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: #fff;
+      padding: 5px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.16);
+    }
+    .qr-center img { width: 100%; height: 100%; object-fit: contain; }
+
+    .foot { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+    .cta { font-size: 1.2rem; font-weight: 900; margin: 0; }
+    .sub { font-size: 0.86rem; opacity: 0.76; margin: 0; }
+    .url-mini { font-size: 0.7rem; opacity: 0.56; word-break: break-all; }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none !important; }
+      .poster { box-shadow: none; max-width: 148mm; margin: 12mm auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="field">
+      <label for="menuUrl">لینک مستقیم منوی دیجیتال (برای چاپ روی شیشه مغازه)</label>
+      <input id="menuUrl" type="url" dir="ltr" placeholder="https://your-menu-domain.ir/" />
+    </div>
+    <div class="field" style="flex:0 0 140px;min-width:120px">
+      <label for="posterTheme">تم پوستر</label>
+      <select id="posterTheme">
+        <option value="dark">تیره و طلایی</option>
+        <option value="light">سفید چاپی</option>
+      </select>
+    </div>
+    <button class="btn-primary" id="printBtn" type="button">چاپ / PDF</button>
+    <a href="index.html" class="back-link">بازگشت به منو</a>
+  </div>
+
+  <div id="poster" class="poster dark">
+    <div class="brand-head">
+      <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" />
+      <strong dir="ltr">TORD <span>FIT</span></strong>
+      <span class="fa">سوخاری ترد فیت • بنی‌هاشم</span>
+      <small>کلیه سوخاری‌ها با مرغ سمین ارائه می‌گردد</small>
+    </div>
+
+    <div class="qr-box" id="qrBox"></div>
+
+    <div class="foot">
+      <p class="cta">برای مشاهده منو اسکن کنید</p>
+      <p class="sub">مشاهده عکس، ترکیبات و قیمت‌های به‌روز</p>
+      <span class="url-mini" id="urlText" dir="ltr"></span>
+    </div>
+  </div>
+
+  <script src="data/menu-data.js"></script>
+  <script src="assets/vendor/qrcode.js"></script>
+  <script>
+    const input = document.getElementById('menuUrl');
+    const savedOverride = (() => {
+      try { return JSON.parse(localStorage.getItem('tordfit_menu_override_v1') || 'null'); } catch { return null; }
+    })();
+    const configured = savedOverride?.source?.qrUrl || window.TORDFIT_DATA?.source?.qrUrl || '';
+    const autoUrl = location.href.startsWith('http') ? location.href.replace(/qr-poster\.html.*/, 'index.html') : 'https://tordfit.ir/';
+    input.value = configured || autoUrl;
+
+    function render() {
+      const url = (input.value || autoUrl).trim();
+      const theme = document.getElementById('posterTheme').value;
+      document.getElementById('poster').className = 'poster ' + theme;
+
+      const qr = window.qrcode(0, 'H');
+      qr.addData(url, 'Byte');
+      qr.make();
+      const n = qr.getModuleCount();
+      const q = 2;
+      const tot = n + q * 2;
+      let p = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (qr.isDark(r, c)) p += `<rect x="${c+q}" y="${r+q}" width="0.96" height="0.96" rx="0.22" fill="#0b0c10"/>`;
+        }
+      }
+      document.getElementById('qrBox').innerHTML =
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${tot} ${tot}"><rect width="${tot}" height="${tot}" fill="#fff"/>${p}</svg>` +
+        `<div class="qr-center"><img src="assets/logo/tordfit-emblem.png" alt=""/></div>`;
+      document.getElementById('urlText').textContent = url.length > 52 ? url.slice(0, 49) + '...' : url;
+    }
+
+    input.addEventListener('input', render);
+    document.getElementById('posterTheme').addEventListener('change', render);
+    document.getElementById('printBtn').addEventListener('click', () => window.print());
+    render();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Local admin auth (never commit publicly)
+data/admin-auth.json
+data/admin-auth.local.json
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

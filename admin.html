@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0c10" />
+  <title>پنل مدیریت منو | سوخاری ترد فیت</title>
+  <link rel="icon" type="image/png" href="assets/logo/favicon-128.png" />
+  <link rel="stylesheet" href="assets/css/admin.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+  </div>
+
+  <!-- Login View -->
+  <section id="loginView" class="login-wrap">
+    <form id="loginForm" class="login-card glass">
+      <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" class="login-emblem" />
+      <h1>مدیریت منوی ترد فیت</h1>
+      <p class="login-sub">برای ویرایش غذاها، قیمت‌ها، تصاویر و اطلاعات شعبه وارد شوید.</p>
+
+      <div class="field">
+        <label for="loginUser">نام کاربری</label>
+        <input id="loginUser" type="text" dir="ltr" autocomplete="username" required placeholder="admin" />
+      </div>
+
+      <div class="field">
+        <label for="loginPass">رمز عبور</label>
+        <input id="loginPass" type="password" dir="ltr" autocomplete="current-password" required placeholder="••••••••" />
+      </div>
+
+      <p id="loginError" class="error-msg hidden"></p>
+      <button type="submit" class="btn btn-primary full-w">ورود به پنل مدیریت</button>
+      <a href="index.html" class="back-menu-link">بازگشت به منوی مشتریان</a>
+    </form>
+  </section>
+
+  <!-- Dashboard View -->
+  <div id="adminApp" class="admin-shell hidden">
+    <header class="admin-topbar glass">
+      <div class="topbar-brand">
+        <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" />
+        <div>
+          <strong>پنل مدیریت ترد فیت</strong>
+          <small id="modeBadge">در حال تشخیص حالت ذخیره...</small>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="saveAllBtn" class="btn btn-primary">ذخیره تغییرات</button>
+        <a href="index.html" class="btn btn-glass">مشاهده منو</a>
+        <a href="qr-poster.html" class="btn btn-glass">پوستر QR</a>
+        <button type="button" id="logoutBtn" class="btn btn-danger-ghost">خروج</button>
+      </div>
+    </header>
+
+    <nav class="admin-tabs glass" id="adminTabs">
+      <button type="button" class="a-tab active" data-tab="items">غذاها و قیمت‌ها</button>
+      <button type="button" class="a-tab" data-tab="categories">دسته‌بندی‌ها</button>
+      <button type="button" class="a-tab" data-tab="vendor">اطلاعات شعبه و QR</button>
+      <button type="button" class="a-tab" data-tab="reviews">همگام‌سازی نظرات</button>
+      <button type="button" class="a-tab" data-tab="settings">امنیت و خروجی</button>
+    </nav>
+
+    <main class="admin-main">
+      <!-- Tab: Items -->
+      <section id="tab-items" class="tab-pane">
+        <div class="pane-head">
+          <div class="pane-filters">
+            <input id="itemSearch" type="search" placeholder="جستجوی نام غذا یا ترکیب..." />
+            <select id="itemCatFilter"></select>
+          </div>
+          <button type="button" id="addNewItemBtn" class="btn btn-primary">+ افزودن غذای جدید</button>
+        </div>
+        <div id="itemsList" class="items-admin-list"></div>
+      </section>
+
+      <!-- Tab: Categories -->
+      <section id="tab-categories" class="tab-pane hidden">
+        <div class="glass panel-box">
+          <h3>مدیریت دسته‌بندی‌های منو</h3>
+          <div class="add-cat-row">
+            <input id="newCatInput" type="text" placeholder="نام دسته‌بندی جدید (مثلاً برگر، پیتزا...)" />
+            <button type="button" id="addCatBtn" class="btn btn-primary">+ افزودن دسته</button>
+          </div>
+          <div id="categoriesList" class="cats-admin-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Vendor Info & QR -->
+      <section id="tab-vendor" class="tab-pane hidden">
+        <div class="glass panel-box">
+          <h3>اطلاعات شعبه و تنظیمات QR Code</h3>
+          <div class="form-grid" id="vendorForm"></div>
+          <div class="panel-actions">
+            <button type="button" id="saveVendorBtn" class="btn btn-primary">ذخیره اطلاعات شعبه</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Reviews Sync -->
+      <section id="tab-reviews" class="tab-pane hidden">
+        <div class="glass panel-box">
+          <div class="pane-head">
+            <div>
+              <h3>همگام‌سازی نظرات با اسنپ‌فود</h3>
+              <p class="muted-txt" id="adminSyncMeta">آخرین همگام‌سازی: ...</p>
+            </div>
+            <button type="button" id="adminSyncBtn" class="btn btn-primary">↻ همگام‌سازی الان</button>
+          </div>
+          <p class="hint-box">همگام‌سازی فقط امتیاز و نظرات مشتریان را به‌روز می‌کند و هرگز قیمت‌های پایه یا اطلاعات غذاها را تغییر نمی‌دهد.</p>
+          <div id="adminReviewsList" class="reviews-admin-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab: Security & Export -->
+      <section id="tab-settings" class="tab-pane hidden">
+        <div class="settings-grid">
+          <div class="glass panel-box">
+            <h3>تغییر نام کاربری و رمز عبور</h3>
+            <div class="field">
+              <label for="newUsername">نام کاربری جدید</label>
+              <input id="newUsername" type="text" dir="ltr" />
+            </div>
+            <div class="field">
+              <label for="newPassword">رمز عبور جدید</label>
+              <input id="newPassword" type="password" dir="ltr" placeholder="حداقل ۴ کاراکتر" />
+            </div>
+            <button type="button" id="saveCredsBtn" class="btn btn-primary">ذخیره رمز جدید</button>
+          </div>
+
+          <div class="glass panel-box">
+            <h3>خروجی و پشتیبان‌گیری منو</h3>
+            <p class="muted-txt">اگر منو را روی هاست استاتیک (مثل GitHub Pages یا Netlify) قرار داده‌اید، بعد از ویرایش‌ها فایل `menu-data.js` را دانلود و جایگزین کنید تا برای همه مشتریان نمایش داده شود.</p>
+            <div class="export-stack">
+              <button type="button" id="exportJsBtn" class="btn btn-primary">دانلود data/menu-data.js</button>
+              <button type="button" id="exportJsonBtn" class="btn btn-glass">دانلود data/menu-data.json</button>
+              <button type="button" id="resetDefaultBtn" class="btn btn-danger-ghost">بازگردانی به فایل اولیه (حذف تغییرات مرورگر)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Item Editor Modal -->
+  <div id="editorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="editor-sheet glass">
+      <div class="editor-head">
+        <h2 id="editorTitle">ویرایش غذا</h2>
+        <button type="button" class="close-btn" id="closeEditorBtn">×</button>
+      </div>
+      <div id="editorBody" class="editor-body"></div>
+      <div class="editor-foot">
+        <button type="button" id="saveItemBtn" class="btn btn-primary">ثبت تغییرات غذا</button>
+        <button type="button" id="cancelEditorBtn" class="btn btn-glass">انصراف</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast glass hidden"></div>
+
+  <script src="data/menu-data.js"></script>
+  <script src="assets/js/admin.js"></script>
+</body>
+</html>
