@@ -487,6 +487,100 @@ class TordFitHandler(http.server.SimpleHTTPRequestHandler):
         return self._send_json(404, {"ok": False, "error": "Not found"})
 
 
+def push_reviews_to_live(rating: dict, comments: list[dict], synced_at: str) -> None:
+    """
+    Push ONLY rating, comments, and lastReviewsSyncedAt directly to the live
+    Vercel + Supabase site using an authenticated Admin/Super Admin session
+    (or SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY from .env.local).
+    Never overwrites live prices, items, categories, or site/location info.
+    """
+    live_base = os.environ.get("TORDFIT_LIVE_URL", "https://tordfit-menu.vercel.app").rstrip("/")
+
+    # Helper to load .env.local values without printing them
+    env_file = os.path.join(BASE_DIR, ".env.local")
+    file_env: dict[str, str] = {}
+    if os.path.exists(env_file):
+        with open(env_file, encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                file_env[k.strip()] = v.strip()
+
+    def env_get(name: str) -> str:
+        val = (os.environ.get(name) or file_env.get(name) or "").strip()
+        return "" if "PASTE_" in val else val
+
+    def http_json(method: str, url: str, payload: dict | None = None, headers: dict | None = None) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        req_headers = {"Content-Type": "application/json", "User-Agent": "TordFitReviewsSync/2.0"}
+        if headers:
+            req_headers.update(headers)
+        req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+
+    sb_url = env_get("SUPABASE_URL").rstrip("/")
+    sb_key = env_get("SUPABASE_SERVICE_ROLE_KEY")
+
+    # Mode A: Direct Supabase REST update (if service key is set in env/.env.local)
+    if sb_url and sb_key:
+        auth_headers = {"apikey": sb_key}
+        if len(sb_key.split(".")) == 3:
+            auth_headers["Authorization"] = f"Bearer {sb_key}"
+        rows = http_json(
+            "GET",
+            f"{sb_url}/rest/v1/tordfit_menu?id=eq.main&select=dataset&limit=1",
+            headers=auth_headers,
+        )
+        if not rows or not isinstance(rows, list) or not rows[0].get("dataset"):
+            raise RuntimeError("Live menu row 'main' not found in Supabase.")
+        live_dataset = rows[0]["dataset"]
+        live_dataset.setdefault("vendor", {})["rating"] = rating
+        live_dataset["comments"] = comments
+        live_dataset.setdefault("source", {})["lastReviewsSyncedAt"] = synced_at
+        http_json(
+            "POST",
+            f"{sb_url}/rest/v1/tordfit_menu?on_conflict=id",
+            payload={
+                "id": "main",
+                "dataset": live_dataset,
+                "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            },
+            headers={**auth_headers, "Prefer": "resolution=merge-duplicates,return=minimal"},
+        )
+        print(f"PUSHED_LIVE (Supabase): {len(comments)} reviews | {rating['scoreOutOf10']}/10 | {synced_at}")
+        return
+
+    # Mode B: Authenticated Vercel API login (no service key needed locally)
+    username = env_get("TORDFIT_ADMIN_USER") or (input("Admin/SuperAdmin username [admin]: ").strip() or "admin")
+    password = env_get("TORDFIT_ADMIN_PASS") or getpass.getpass(f"Password for '{username}': ")
+    login_res = http_json("POST", f"{live_base}/api/admin/login", {"username": username, "password": password})
+    token = login_res.get("token", "")
+    if not token:
+        raise RuntimeError(login_res.get("error") or "Login to live site failed.")
+
+    auth_h = {"Authorization": f"Bearer {token}"}
+    me_res = http_json("GET", f"{live_base}/api/admin/me", headers=auth_h)
+    live_dataset = me_res.get("dataset")
+    if not isinstance(live_dataset, dict):
+        raise RuntimeError("Could not read live dataset from /api/admin/me.")
+
+    live_dataset.setdefault("vendor", {})["rating"] = rating
+    live_dataset["comments"] = comments
+    live_dataset.setdefault("source", {})["lastReviewsSyncedAt"] = synced_at
+    save_res = http_json("POST", f"{live_base}/api/admin/save-menu", {"dataset": live_dataset}, headers=auth_h)
+    if not save_res.get("ok"):
+        raise RuntimeError(save_res.get("error") or "Failed saving reviews to live site.")
+    try:
+        http_json("POST", f"{live_base}/api/admin/logout", {}, headers=auth_h)
+    except Exception:
+        pass
+    print(f"PUSHED_LIVE (Vercel API): {len(comments)} reviews | {rating['scoreOutOf10']}/10 | {synced_at}")
+
+
 def main() -> None:
     if "--set-password" in sys.argv:
         cli_set_password()
@@ -510,6 +604,8 @@ def main() -> None:
         f"Rating: {res['rating']['scoreOutOf10']}/10 ({res['rating']['rateCount']} ratings) | "
         f"At: {res['syncedAt']}"
     )
+    if "--push-live" in sys.argv:
+        push_reviews_to_live(res["rating"], res["comments"], res["syncedAt"])
 
 
 if __name__ == "__main__":
