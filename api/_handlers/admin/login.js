@@ -37,6 +37,7 @@ export default async function handler(req, res) {
     }
 
     if (!email || !profile || !profile.active) {
+      res.setHeader('X-Tordfit-Stage', `lookup_${lookupResp.status}_${Array.isArray(lookupResp.data) ? lookupResp.data.length : 'nonarr'}`);
       await logAudit({ username: identifier, role: 'unknown' }, 'login_failed', { reason: 'not_found_or_inactive', ip });
       return sendJson(res, 401, { ok: false, error: 'نام کاربری یا رمز عبور اشتباه است.' });
     }
@@ -47,6 +48,7 @@ export default async function handler(req, res) {
     });
 
     if (!authResp.ok || !authResp.data?.access_token) {
+      res.setHeader('X-Tordfit-Stage', `auth_${authResp.status}`);
       await logAudit(profile, 'login_failed', { reason: 'invalid_password', ip });
       return sendJson(res, 401, { ok: false, error: 'نام کاربری یا رمز عبور اشتباه است.' });
     }
