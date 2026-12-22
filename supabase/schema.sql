@@ -74,5 +74,11 @@ create policy "public_read_tordfit_images"
   on storage.objects
   for select
   using (bucket_id = 'tordfit-images');
+
+-- 5. Explicit Grants (required when automatic API grants are disabled)
+grant usage on schema public to anon, authenticated, service_role;
+grant select on public.tordfit_menu to anon, authenticated;
+grant all on public.tordfit_menu, public.tordfit_admins, public.tordfit_audit_log to service_role;
+grant usage, select on sequence public.tordfit_audit_log_id_seq to service_role;
 -- Uploads are executed strictly via Vercel /api/admin/upload-image (service_role)
 -- after verifying admin JWT and validating image magic bytes.
