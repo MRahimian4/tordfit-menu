@@ -19,7 +19,8 @@ export default async function handler(req, res) {
   try {
     const body = await readJsonBody(req, 4096);
     const username = String(body.username || '').trim().toLowerCase();
-    const email = String(body.email || '').trim().toLowerCase();
+    const rawEmail = String(body.email || '').trim().toLowerCase();
+    const email = rawEmail && rawEmail.includes('@') ? rawEmail : `${username}@tordfit.local`;
     const displayName = String(body.displayName || '').trim();
     const password = String(body.password || '');
     const role = body.role === 'super_admin' ? 'super_admin' : 'admin';
@@ -28,7 +29,6 @@ export default async function handler(req, res) {
     if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
       return sendJson(res, 400, { ok: false, error: 'نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد.' });
     }
-    if (!email.includes('@')) return sendJson(res, 400, { ok: false, error: 'ایمیل معتبر نیست.' });
     if (password.length < 8) return sendJson(res, 400, { ok: false, error: 'رمز عبور باید حداقل ۸ کاراکتر باشد.' });
 
     const createAuth = await sbFetch('/auth/v1/admin/users', {

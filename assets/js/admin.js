@@ -909,7 +909,7 @@
               <strong>${esc(a.display_name || a.username)}</strong>
               <span class="ai-pill" style="margin-inline-start:6px">${a.role === 'super_admin' ? 'Super Admin' : 'Admin'}</span>
               ${!a.active ? '<span class="ai-pill off">غیرفعال</span>' : ''}
-              <div class="ai-meta" dir="ltr" style="text-align:right;margin-top:4px">${esc(a.username)} · ${esc(a.email)}</div>
+              <div class="ai-meta" dir="ltr" style="text-align:right;margin-top:4px">@${esc(a.username)}</div>
               <div class="ai-meta" style="margin-top:4px">آخرین ورود: ${esc(lastLoginStr)}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${permBadges(a)}</div>
             </div>
@@ -1040,25 +1040,23 @@
 
   async function createNewAdmin() {
     const username = $('#saUsername').value.trim();
-    const email = $('#saEmail').value.trim();
     const displayName = $('#saDisplayName').value.trim();
     const role = $('#saRole').value;
     const password = $('#saPassword').value;
-    if (!username || !email || password.length < 8) {
-      showToast('نام کاربری، ایمیل و رمز حداقل ۸ کاراکتری الزامی است.');
+    if (!username || password.length < 8) {
+      showToast('نام کاربری و رمز حداقل ۸ کاراکتری الزامی است.');
       return;
     }
     try {
       const r = await fetch('/api/super/create-admin', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ username, email, displayName, role, password }),
+        body: JSON.stringify({ username, displayName, role, password }),
       });
       const j = await r.json();
       if (r.ok && j.ok) {
         showToast(`حساب «${username}» ایجاد شد.`);
         $('#saUsername').value = '';
-        $('#saEmail').value = '';
         $('#saDisplayName').value = '';
         $('#saPassword').value = '';
         loadSuperAdminData();
