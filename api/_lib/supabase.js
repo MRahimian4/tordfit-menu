@@ -107,9 +107,13 @@ export async function sbFetch(path, { method = 'GET', body, useService = false, 
   const key = useService ? cfg.serviceKey : cfg.anonKey;
   const reqHeaders = {
     apikey: key,
-    Authorization: headers.Authorization || `Bearer ${key}`,
     ...headers,
   };
+  // Only attach Authorization Bearer automatically for legacy JWT keys (3 dot-separated segments).
+  // New Supabase keys (sb_publishable_* / sb_secret_*) authenticate via apikey header alone.
+  if (!reqHeaders.Authorization && key.split('.').length === 3) {
+    reqHeaders.Authorization = `Bearer ${key}`;
+  }
   let payload;
   if (body !== undefined) {
     if (Buffer.isBuffer(body)) {
