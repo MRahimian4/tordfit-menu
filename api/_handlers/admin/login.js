@@ -8,7 +8,7 @@ import {
   sbFetch,
   sendJson,
   setSessionCookie,
-} from '../_lib/supabase.js';
+} from '../../_lib/supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });

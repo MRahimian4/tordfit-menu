@@ -1,4 +1,4 @@
-import { normalizePermissions, requireAdmin, sbFetch, sendJson } from '../_lib/supabase.js';
+import { normalizePermissions, requireAdmin, sbFetch, sendJson } from '../../_lib/supabase.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });

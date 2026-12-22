@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { checkOrigin, getMenuDatasetFromDb, logAudit, requireAdmin, sanitizeDataset, sbFetch, sendJson } from '../_lib/supabase.js';
+import { checkOrigin, getMenuDatasetFromDb, logAudit, requireAdmin, sanitizeDataset, sbFetch, sendJson } from '../../_lib/supabase.js';
 
 const QUERY = 'client=WEBSITE&optionalClient=WEBSITE&deviceType=WEBSITE&appVersion=8.1.1';
 const SF_HEADERS = {

@@ -7,7 +7,7 @@ import {
   sanitizeDataset,
   sbFetch,
   sendJson,
-} from '../_lib/supabase.js';
+} from '../../_lib/supabase.js';
 
 function computeDatasetDiff(prev, next) {
   const changes = {
