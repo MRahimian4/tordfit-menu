@@ -247,17 +247,29 @@
 
     const mapUrl = safeUrl(v.googleMapsUrl) || (v.latitude && v.longitude ? `https://www.google.com/maps?q=${v.latitude},${v.longitude}` : '');
     if (mapUrl) $('#mapGoogleLink').href = mapUrl;
+    const sfUrl = safeUrl(DATA.source?.url);
+    ['#heroSnappfoodLink', '#footerSnappfoodLink'].forEach((sel) => {
+      const el = $(sel);
+      if (!el) return;
+      if (sfUrl) {
+        el.href = sfUrl;
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    });
     const bentoActions = $('.bento-actions');
     if (bentoActions) {
       const extraBtns = [];
       const neshan = safeUrl(v.neshanUrl);
       const balad = safeUrl(v.baladUrl);
       const insta = safeUrl(v.instagram);
-      if (neshan) extraBtns.push(`<a href="${escapeHtml(neshan)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی نشان</a>`);
-      if (balad) extraBtns.push(`<a href="${escapeHtml(balad)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی بلد</a>`);
-      if (insta) extraBtns.push(`<a href="${escapeHtml(insta)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">اینستاگرام</a>`);
+      if (sfUrl) extraBtns.push(`<a href="${escapeHtml(sfUrl)}" target="_blank" rel="noopener noreferrer" class="cta-btn cta-glass small-btn">سفارش از اسنپ‌فود</a>`);
+      if (neshan) extraBtns.push(`<a href="${escapeHtml(neshan)}" target="_blank" rel="noopener noreferrer" class="cta-btn cta-glass small-btn">مسیریابی نشان</a>`);
+      if (balad) extraBtns.push(`<a href="${escapeHtml(balad)}" target="_blank" rel="noopener noreferrer" class="cta-btn cta-glass small-btn">مسیریابی بلد</a>`);
+      if (insta) extraBtns.push(`<a href="${escapeHtml(insta)}" target="_blank" rel="noopener noreferrer" class="cta-btn cta-glass small-btn">اینستاگرام</a>`);
       bentoActions.innerHTML =
-        (mapUrl ? `<a id="mapGoogleLink" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener" class="cta-btn cta-glass small-btn">مسیریابی Google Maps</a>` : '') +
+        (mapUrl ? `<a id="mapGoogleLink" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" class="cta-btn cta-glass small-btn">مسیریابی Google Maps</a>` : '') +
         extraBtns.join('');
     }
 

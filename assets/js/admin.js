@@ -837,9 +837,10 @@
   }
 
   async function syncReviewsNow() {
-    const btn = $('#adminSyncBtn');
-    btn.disabled = true;
-    btn.textContent = 'در حال همگام‌سازی...';
+    const btns = [$('#adminSyncBtn'), $('#topbarSyncBtn')].filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; });
+    if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = 'در حال همگام‌سازی...';
+    if ($('#topbarSyncBtn')) $('#topbarSyncBtn').textContent = 'در حال سینک...';
     try {
       const r = await fetch('/api/sync-reviews', {
         method: 'POST',
@@ -862,8 +863,9 @@
     } catch {
       showToast('خطا در ارتباط با سرور برای همگام‌سازی نظرات.');
     }
-    btn.disabled = false;
-    btn.textContent = '↻ همگام‌سازی الان';
+    btns.forEach((b) => { b.disabled = false; });
+    if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = '↻ همگام‌سازی الان';
+    if ($('#topbarSyncBtn')) $('#topbarSyncBtn').textContent = '↻ همگام‌سازی نظرات اسنپ‌فود';
   }
 
   // ─── Exports & Credentials ───
@@ -942,6 +944,7 @@
     $('#saveAllBtn').addEventListener('click', () => persistDataset(false));
     $('#saveVendorBtn').addEventListener('click', saveVendorInfo);
     $('#adminSyncBtn').addEventListener('click', syncReviewsNow);
+    $('#topbarSyncBtn').addEventListener('click', syncReviewsNow);
     $('#saveCredsBtn').addEventListener('click', saveCredentials);
     $('#saveItemBtn').addEventListener('click', saveEditedItem);
     $('#closeEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
