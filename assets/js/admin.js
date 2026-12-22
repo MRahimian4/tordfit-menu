@@ -756,7 +756,11 @@
         renderReviewsTab();
         showToast(`${toFa(j.comments.length)} نظر از اسنپ‌فود همگام‌سازی و ذخیره شد.`);
       } else {
-        showToast(j.error || 'خطا در همگام‌سازی نظرات.');
+        const rawErr = String(j.error || '');
+        const friendlyErr = /[\u0600-\u06FF]/.test(rawErr) && !/HTTP\s*\d+/i.test(rawErr)
+          ? rawErr
+          : 'اسنپ‌فود اجازه دریافت خودکار نظرات از این سرور را نداد. نظرات فعلی بدون تغییر باقی ماندند.';
+        showToast(friendlyErr);
       }
     } catch {
       showToast('خطا در ارتباط با سرور.');

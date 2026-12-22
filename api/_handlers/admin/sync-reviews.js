@@ -10,7 +10,15 @@ const SF_HEADERS = {
 
 async function fetchJson(url) {
   const r = await fetch(url, { headers: SF_HEADERS });
-  if (!r.ok) throw new Error(`Snappfood HTTP ${r.status}`);
+  if (!r.ok) {
+    if (r.status === 403 || r.status === 401) {
+      throw new Error('اسنپ‌فود اجازه دریافت خودکار نظرات از سرور خارجی را نداد. نظرات فعلی بدون تغییر باقی ماندند.');
+    }
+    if (r.status === 429) {
+      throw new Error('تعداد درخواست‌های همگام‌سازی زیاد است؛ چند دقیقه دیگر دوباره تلاش کنید.');
+    }
+    throw new Error('ارتباط با اسنپ‌فود موقتاً برقرار نشد. لطفاً کمی بعد دوباره امتحان کنید.');
+  }
   return r.json();
 }
 
@@ -103,6 +111,10 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { ok: true, syncedAt, rating, comments, commentCount: comments.length });
   } catch (err) {
-    return sendJson(res, 502, { ok: false, error: err.message || 'خطا در دریافت نظرات اسنپ‌فود' });
+    const msg = String(err?.message || '');
+    const friendly = /[\u0600-\u06FF]/.test(msg)
+      ? msg
+      : 'در حال حاضر دریافت خودکار نظرات از اسنپ‌فود ممکن نیست. نظرات فعلی بدون تغییر باقی ماندند.';
+    return sendJson(res, 502, { ok: false, error: friendly });
   }
 }
