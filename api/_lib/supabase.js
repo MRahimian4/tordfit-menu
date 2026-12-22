@@ -166,7 +166,7 @@ export function normalizePermissions(role, raw) {
     items: src.items !== false,
     categories: src.categories !== false,
     vendor: src.vendor !== false,
-    reviews_sync: src.reviews_sync !== false,
+    reviews_sync: false,
     reviews_delete: src.reviews_delete !== false,
     change_password: src.change_password !== false,
     backup: false,

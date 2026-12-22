@@ -26,11 +26,8 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
   if (!checkOrigin(req)) return sendJson(res, 403, { ok: false, error: 'Forbidden origin' });
 
-  const ctx = await requireAdmin(req, res);
+  const ctx = await requireAdmin(req, res, { superOnly: true });
   if (!ctx) return;
-  if (ctx.profile.role !== 'super_admin' && !ctx.profile.permissions?.reviews_sync) {
-    return sendJson(res, 403, { ok: false, error: 'شما مجوز همگام‌سازی نظرات را ندارید.' });
-  }
 
   try {
     let dbRes = await getMenuDatasetFromDb();

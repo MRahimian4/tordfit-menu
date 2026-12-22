@@ -90,15 +90,16 @@
       items: isSuper || perms.items !== false,
       categories: isSuper || perms.categories !== false,
       vendor: isSuper || perms.vendor !== false,
-      reviews: isSuper || perms.reviews_sync !== false || perms.reviews_delete !== false,
+      reviews: isSuper || perms.reviews_delete !== false,
       settings: isSuper || perms.change_password !== false,
     };
     Object.entries(tabMap).forEach(([tab, allowed]) => {
       const btn = $(`.a-tab[data-tab="${tab}"]`);
       if (btn) btn.classList.toggle('hidden', !allowed);
     });
-    $('#topbarSyncBtn')?.classList.toggle('hidden', !(isSuper || perms.reviews_sync !== false));
-    $('#adminSyncBtn')?.classList.toggle('hidden', !(isSuper || perms.reviews_sync !== false));
+    // Snappfood sync is STRICTLY Super Admin only
+    $('#topbarSyncBtn')?.classList.toggle('hidden', !isSuper);
+    $('#adminSyncBtn')?.classList.toggle('hidden', !isSuper);
     // Ensure active tab is allowed
     const firstAllowed = Object.entries(tabMap).find(([, ok]) => ok)?.[0] || (isSuper ? 'super' : 'items');
     const activeBtn = $('.a-tab.active');
@@ -735,12 +736,18 @@
   }
 
   async function syncReviewsNow() {
+    if (currentUser?.role !== 'super_admin') {
+      showToast('همگام‌سازی نظرات اسنپ‌فود فقط برای Super Admin مجاز است.');
+      return;
+    }
     const btns = [$('#adminSyncBtn'), $('#topbarSyncBtn')].filter(Boolean);
     btns.forEach((b) => { b.disabled = true; });
     if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = 'در حال همگام‌سازی...';
     if ($('#topbarSyncBtn')) $('#topbarSyncBtn').textContent = 'در حال سینک...';
+    const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    const syncEndpoint = isLocal ? '/api/sync-reviews' : '/api/admin/sync-reviews';
     try {
-      const r = await fetch('/api/admin/sync-reviews', {
+      const r = await fetch(syncEndpoint, {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -759,11 +766,11 @@
         const rawErr = String(j.error || '');
         const friendlyErr = /[\u0600-\u06FF]/.test(rawErr) && !/HTTP\s*\d+/i.test(rawErr)
           ? rawErr
-          : 'اسنپ‌فود اجازه دریافت خودکار نظرات از این سرور را نداد. نظرات فعلی بدون تغییر باقی ماندند.';
+          : 'اسنپ‌فود اجازه دریافت خودکار نظرات از سرور خارجی را نداد؛ از سیستم خودتان با python sync_snappfood_reviews.py --push-live اجرا کنید.';
         showToast(friendlyErr);
       }
     } catch {
-      showToast('خطا در ارتباط با سرور.');
+      showToast('خطا در ارتباط با سرور برای همگام‌سازی نظرات.');
     }
     btns.forEach((b) => { b.disabled = false; });
     if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = '↻ همگام‌سازی الان';
@@ -884,7 +891,6 @@
       ['items', 'غذا/قیمت'],
       ['categories', 'دسته‌ها'],
       ['vendor', 'اطلاعات/لوکیشن'],
-      ['reviews_sync', 'سینک نظرات'],
       ['reviews_delete', 'حذف نظر'],
       ['change_password', 'تغییر رمز'],
     ];
@@ -939,7 +945,6 @@
           $('#pmItems').checked = p.items !== false;
           $('#pmCats').checked = p.categories !== false;
           $('#pmVendor').checked = p.vendor !== false;
-          $('#pmSync').checked = p.reviews_sync !== false;
           $('#pmRevDel').checked = p.reviews_delete !== false;
           $('#pmChgPw').checked = p.change_password !== false;
           $('#permsModal').classList.remove('hidden');
@@ -997,7 +1002,7 @@
             items: $('#pmItems').checked,
             categories: $('#pmCats').checked,
             vendor: $('#pmVendor').checked,
-            reviews_sync: $('#pmSync').checked,
+            reviews_sync: false,
             reviews_delete: $('#pmRevDel').checked,
             change_password: $('#pmChgPw').checked,
           },
