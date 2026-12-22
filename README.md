@@ -1,46 +1,41 @@
-# Tord Fit | سوخاری ترد فیت — منوی دیجیتال با QR شیشه مغازه و پنل مدیریت امن
+# Tord Fit | سوخاری ترد فیت — منوی دیجیتال QR + پنل مدیریت زنده (Vercel + Supabase)
 
-منوی دیجیتال و شیشه‌ای (`Glassmorphism`) **سوخاری تردفیت — شعبه بنی‌هاشم** با قیمت‌های اصلی (بدون تخفیف‌های اسنپ‌فود)، پوستر `QR` شیشه مغازه، همگام‌سازی نظرات اسنپ‌فود و پنل مدیریت محلی با معماری امن.
+منوی دیجیتال و شیشه‌ای (`Glassmorphism`) **سوخاری تردفیت — شعبه بنی‌هاشم** با قیمت‌های اصلی، پوستر `QR`، لینک سفارش از اسنپ‌فود، همگام‌سازی زنده نظرات اسنپ‌فود و پنل مدیریت امن با نقش‌های **`Admin`** و **`Super Admin`**.
 
-## فایل‌های اصلی
+## معماری استقرار (Vercel + Supabase)
 
-- `index.html`: منوی دیجیتال مشتریان (تنها بخش عمومی منتشرشده روی `GitHub Pages`)
-- `qr-poster.html`: پوستر چاپی `QR Code` برای نصب روی شیشه مغازه
-- `admin.html`: پنل مدیریت **محلی** منو (روی `GitHub Pages` منتشر نمی‌شود)
-- `sync_snappfood_reviews.py`: سرور لوکال امن (`127.0.0.1`) + همگام‌سازی نظرات اسنپ‌فود
-- `data/menu-data.json` و `data/menu-data.js`: دیتای منو، اطلاعات سایت، لوکیشن و نظرات مشتریان
+- **Supabase (دیتابیس و احراز هویت واقعی):**
+  - `public.tordfit_menu`: دیتای زنده منو (`SELECT` عمومی، ویرایش فقط از طریق `Vercel Serverless API` با `service_role`)
+  - `public.tordfit_admins`: نقش‌های `super_admin` و `admin` (بدون هیچ دسترسی عمومی)
+  - `public.tordfit_audit_log`: ثبت لاگ ورود، تلاش ناموفق، ذخیره منو، سینک نظرات، تغییر و بازیابی رمز
+  - `Storage` باکت `tordfit-images`: آپلود امن تصاویر غذا و برند با اعتبارسنجی `Magic Bytes`
+- **Vercel (`api/` Serverless Functions):**
+  - `GET /api/menu` — دریافت منوی زنده برای مشتریان
+  - `POST /api/admin/login` / `logout` / `GET /api/admin/me` — ورود امن با کوکی `HttpOnly; Secure; SameSite=Lax`
+  - `POST /api/admin/save-menu` — ذخیره منو، اطلاعات سایت، لوکیشن و تنظیمات
+  - `POST /api/admin/sync-reviews` — همگام‌سازی زنده نظرات اسنپ‌فود از سمت سرور (بدون مشکل `CORS`)
+  - `POST /api/admin/upload-image` — آپلود تصویر
+  - `POST /api/admin/change-password` — تغییر رمز عبور توسط خود ادمین
+  - `GET /api/super/admins` — لیست ادمین‌ها و `Audit Log` (فقط `Super Admin`)
+  - `POST /api/super/reset-password` — بازنشانی/بازیابی فوری رمز عبور ادمین (فقط `Super Admin`)
+  - `POST /api/super/create-admin` / `toggle-admin` — ایجاد یا فعال/غیرفعال کردن ادمین (فقط `Super Admin`)
 
-## ملاحظات امنیتی (مخزن عمومی)
+## راه‌اندازی سریع (یک‌بار)
 
-- **ایزوله‌سازی کامل پنل مدیریت:** در workflow انتشار (`.github/workflows/deploy-pages.yml`) فقط فایل‌های عمومی منوی مشتریان داخل `_site/` کپی و منتشر می‌شوند؛ فایل‌های `admin.html`، `assets/js/admin.js`، `assets/css/admin.css`، `sync_snappfood_reviews.py` و `data/admin-auth*.json` **هرگز** روی `GitHub Pages` دیپلوی نمی‌شوند.
-- **حذف کامل لینک عمومی ادمین:** از هدر و فوتر `index.html` لینک ورود به پنل مدیریت حذف شده است.
-- **عدم وجود رمز پیش‌فرض:** هیچ نام کاربری یا رمز عبوری داخل کدهای عمومی ذخیره نشده است. در اولین اجرای سرور لوکال یک رمز تصادفی قوی تولید و با `PBKDF2-HMAC-SHA256` (`240,000` تکرار + `Salt` تصادفی) در `data/admin-auth.json` (نادیده‌گرفته‌شده توسط `.gitignore`) ذخیره می‌شود.
-- **حفاظت‌های سرور لوکال:**
-  - گوش دادن فقط روی `127.0.0.1` + بررسی هدر `Host` و `Origin` (مقابله با `CSRF` و `DNS Rebinding`)
-  - قفل شدن ورود پس از ۵ تلاش ناموفق به مدت ۵ دقیقه (ضد `Brute Force`)
-  - توکن نشست با انقضای ۲ ساعته، خروج سمت سرور (`/api/logout`) و ابطال نشست‌ها پس از تغییر رمز
-  - نیاز به احراز هویت برای تمامی `POST`ها شامل `/api/sync-reviews`
-  - مسدودسازی دسترسی `HTTP` به `data/admin-auth.json`، `.git`، `.github`، `.agents` و اسکریپت‌ها
-  - اعتبارسنجی محتوای واقعی تصاویر (`Magic Bytes`) و محدودیت حجم درخواست
+1. در **Supabase** یک پروژه جدید بسازید و فایل `supabase/schema.sql` را داخل `SQL Editor` اجرا کنید.
+2. پروژه را از مخزن `GitHub` (`MRahimian4/tordfit-menu`) به **Vercel** وصل کنید و متغیرهای زیر را در `Environment Variables` تنظیم کنید (طبق `.env.example`):
+   - `SUPABASE_URL`
+   - `SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY` (فقط در Vercel — هرگز در Git یا مرورگر قرار نگیرد)
+   - `SUPABASE_STORAGE_BUCKET=tordfit-images`
+3. دیتای اولیه منو و حساب‌های `super_admin` و `admin` را روی سیستم خودتان با این دستور Seed کنید:
+   ```bash
+   node scripts/seed-supabase.mjs
+   ```
+4. پس از استقرار، لینک زنده `/admin` برای ورود `Admin` و `Super Admin` فعال است.
 
-## تنظیم رمز عبور و اجرای پنل مدیریت (فقط لوکال)
+## نکات امنیتی
 
-```bash
-# تنظیم یا تغییر رمز عبور ادمین با ورودی امن ترمینال
-python sync_snappfood_reviews.py --set-password
-
-# اجرای سرور لوکال امن
-python sync_snappfood_reviews.py --serve
-```
-
-سپس باز کنید:
-- منوی مشتریان: `http://127.0.0.1:8080/index.html`
-- پنل مدیریت: `http://127.0.0.1:8080/admin.html`
-- پوستر شیشه مغازه: `http://127.0.0.1:8080/qr-poster.html`
-
-## همگام‌سازی فقط نظرات با اسنپ‌فود
-
-```bash
-python sync_snappfood_reviews.py
-```
-این دستور فقط امتیاز و نظرات مشتریان را به‌روزرسانی می‌کند و هیچ‌گاه قیمت‌های پایه یا آیتم‌های منو را تغییر نمی‌دهد.
+- هیچ نام کاربری یا رمز عبوری در کدها یا مخزن عمومی ذخیره نشده است.
+- لینک `/admin` از هدر و فوتر `index.html` حذف شده است.
+- در `GitHub Pages` همچنان فقط نسخه عمومی مشتریان بدون فایل‌های ادمین منتشر می‌شود.

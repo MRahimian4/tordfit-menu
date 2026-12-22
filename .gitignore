@@ -1,6 +1,10 @@
-# Local admin auth (never commit publicly)
+# Local admin auth & environment secrets (never commit publicly)
 data/admin-auth.json
 data/admin-auth.local.json
+.env
+.env.local
+.env*.local
+.vercel
 
 # Python cache
 __pycache__/

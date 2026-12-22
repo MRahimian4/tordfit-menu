@@ -1,0 +1,13 @@
+{
+  "name": "tordfit-menu",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tord Fit Digital QR Menu with Vercel Serverless API & Supabase Auth/Postgres",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "seed": "node scripts/seed-supabase.mjs"
+  }
+}

@@ -13,9 +13,36 @@
     return;
   }
 
-  // Merge Admin Panel localStorage override (if edited on static hosting)
+  // Optional live refresh from Vercel + Supabase /api/menu (silent fallback on static hosting)
+  async function syncLiveMenuFromApi() {
+    try {
+      const r = await fetch('/api/menu', { cache: 'no-store' });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j && j.ok && j.source === 'supabase' && j.dataset && Array.isArray(j.dataset.products)) {
+        const fresh = JSON.stringify(j.dataset);
+        const cur = JSON.stringify(BASE_DATA);
+        if (fresh !== cur && !sessionStorage.getItem('tordfit_live_reloaded')) {
+          try {
+            localStorage.setItem('tordfit_live_menu_cache_v1', fresh);
+            sessionStorage.setItem('tordfit_live_reloaded', '1');
+            location.reload();
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore on static GitHub Pages */ }
+  }
+  syncLiveMenuFromApi();
+
+  // Merge live Supabase cache (from /api/menu) or local override
   const DATA = (() => {
     let merged = JSON.parse(JSON.stringify(BASE_DATA));
+    try {
+      const liveCache = JSON.parse(localStorage.getItem('tordfit_live_menu_cache_v1') || 'null');
+      if (liveCache && Array.isArray(liveCache.products) && Array.isArray(liveCache.categories)) {
+        merged = liveCache;
+      }
+    } catch { /* ignore */ }
     try {
       const ov = JSON.parse(localStorage.getItem('tordfit_menu_override_v1') || 'null');
       if (ov && Array.isArray(ov.products) && Array.isArray(ov.categories)) {

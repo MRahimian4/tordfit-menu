@@ -1,11 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   TORD FIT | پنل مدیریت منو (Hardened Local-Only Admin Panel)
-   Security:
-     - ZERO hardcoded passwords or client-side auth fallbacks
-     - Requires hardened local Python server (python sync_snappfood_reviews.py --serve)
-     - Salted PBKDF2-HMAC-SHA256 verification & expiring sessions handled server-side
-     - Full URL sanitization & HTML escaping against XSS
-     - Full Site Info, Branding, Location, Maps, Hours, Delivery & QR editing
+   TORD FIT | Live Admin & Super Admin Panel (Vercel + Supabase Auth/Postgres)
+   Zero hardcoded passwords • Real server-side RBAC • Live DB persistence
    ═══════════════════════════════════════════════════════════════════════════ */
 
 (() => {
@@ -35,12 +30,13 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  let serverMode = false;
   let authToken = sessionStorage.getItem('tordfit_admin_token') || '';
-  let currentUser = '';
+  let currentUser = null;
   let dataset = null;
+  let apiAvailable = false;
   let editingAlias = null;
   let editingDraft = null;
+  let resetTarget = null;
   let toastTimer = null;
 
   function showToast(msg) {
@@ -48,76 +44,113 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
   }
 
-  function isLocalhostOrigin() {
-    const h = (location.hostname || '').toLowerCase();
-    return h === '127.0.0.1' || h === 'localhost';
+  function authHeaders(extra = {}) {
+    const h = { ...extra };
+    if (authToken) h.Authorization = `Bearer ${authToken}`;
+    return h;
   }
 
-  async function detectServerMode() {
-    if (!isLocalhostOrigin()) {
-      serverMode = false;
-      return;
-    }
+  async function checkApiAndSession() {
     try {
-      const r = await fetch('/api/health', { cache: 'no-store' });
-      if (r.ok) {
-        const j = await r.json();
-        serverMode = Boolean(j && j.ok && j.mode === 'server');
+      const r = await fetch('/api/admin/me', { headers: authHeaders(), cache: 'no-store' });
+      if (r.status === 404) {
+        apiAvailable = false;
+        return null;
       }
-    } catch {
-      serverMode = false;
-    }
-  }
-
-  async function validateExistingSession() {
-    if (!serverMode || !authToken) return false;
-    try {
-      const r = await fetch('/api/session', {
-        headers: { Authorization: `Bearer ${authToken}` },
-        cache: 'no-store',
-      });
-      if (!r.ok) return false;
+      apiAvailable = true;
+      if (!r.ok) return null;
       const j = await r.json();
-      if (j && j.ok) {
-        currentUser = j.username || '';
-        return true;
+      if (j && j.ok && j.user) {
+        currentUser = j.user;
+        dataset = j.dataset || JSON.parse(JSON.stringify(window.TORDFIT_DATA || { vendor: {}, categories: [], products: [], comments: [], source: {} }));
+        return j;
       }
-    } catch { /* ignore */ }
-    return false;
-  }
-
-  async function loadDatasetFromDisk() {
-    try {
-      const r = await fetch('data/menu-data.json', { cache: 'no-store' });
-      if (r.ok) {
-        const fresh = await r.json();
-        if (fresh && Array.isArray(fresh.products) && Array.isArray(fresh.categories)) {
-          dataset = fresh;
-          return;
-        }
-      }
-    } catch { /* fallback to bundled script */ }
-    dataset = JSON.parse(
-      JSON.stringify(window.TORDFIT_DATA || { vendor: {}, categories: [], products: [], comments: [], source: {} })
-    );
+      return null;
+    } catch {
+      apiAvailable = false;
+      return null;
+    }
   }
 
   function updateModeBadge() {
-    const el = $('#modeBadge');
-    el.textContent = serverMode
-      ? `سرور لوکال امن (${currentUser || 'admin'}) — ذخیره مستقیم روی فایل‌ها`
-      : 'غیرفعال (نیاز به اجرای سرور لوکال)';
+    const roleLbl = currentUser?.role === 'super_admin' ? 'Super Admin' : 'Admin';
+    $('#modeBadge').textContent = `${currentUser?.displayName || currentUser?.username || ''} (${roleLbl}) — متصل به دیتابیس زنده`;
+    $('#superTabBtn').classList.toggle('hidden', currentUser?.role !== 'super_admin');
+  }
+
+  function forceLogout(msg = '') {
+    sessionStorage.removeItem('tordfit_admin_token');
+    authToken = '';
+    currentUser = null;
+    $('#adminApp').classList.add('hidden');
+    $('#loginView').classList.remove('hidden');
+    $('#loginPass').value = '';
+    if (msg) {
+      const errEl = $('#loginError');
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    const errEl = $('#loginError');
+    errEl.classList.add('hidden');
+
+    const username = $('#loginUser').value.trim();
+    const password = $('#loginPass').value;
+
+    try {
+      const r = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (r.status === 404) {
+        errEl.textContent = 'بک‌اند Vercel روی این دامنه فعال نیست.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        errEl.textContent = j.error || 'نام کاربری یا رمز عبور اشتباه است.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      authToken = j.token || '';
+      if (authToken) sessionStorage.setItem('tordfit_admin_token', authToken);
+      currentUser = j.user;
+      $('#loginPass').value = '';
+      await enterDashboard();
+    } catch {
+      errEl.textContent = 'خطا در ارتباط با سرور.';
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  async function enterDashboard() {
+    const me = await checkApiAndSession();
+    if (!me) {
+      forceLogout('نشست کاربری معتبر نیست.');
+      return;
+    }
+    updateModeBadge();
+    $('#loginView').classList.add('hidden');
+    $('#adminApp').classList.remove('hidden');
+    renderCategoryFilter();
+    renderItemsList();
+    renderCategoriesTab();
+    renderVendorTab();
+    renderReviewsTab();
+    if (currentUser?.role === 'super_admin') {
+      await loadSuperAdminData();
+    }
   }
 
   async function persistDataset(silent = false) {
-    if (!serverMode || !authToken) {
-      showToast('برای ذخیره تغییرات، ابتدا با سرور لوکال وارد شوید.');
-      return false;
-    }
-
     (dataset.products || []).forEach((p) => {
       (p.variations || []).forEach((v) => {
         v.price = Math.max(0, Number(v.price || 0));
@@ -133,21 +166,18 @@
     });
 
     try {
-      const r = await fetch('/api/save-menu', {
+      const r = await fetch('/api/admin/save-menu', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ dataset }),
       });
-      const j = await r.json();
       if (r.status === 401) {
-        forceLogout('نشست شما منقضی شده است. دوباره وارد شوید.');
+        forceLogout('نشست شما منقضی شده است.');
         return false;
       }
-      if (!r.ok || !j.ok) throw new Error(j.error || 'خطا در ذخیره اطلاعات');
-      if (!silent) showToast('تغییرات با موفقیت روی فایل‌های پروژه ذخیره شد.');
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || 'خطا در ذخیره');
+      if (!silent) showToast('تغییرات با موفقیت در دیتابیس زنده ذخیره شد.');
       return true;
     } catch (err) {
       showToast('خطا در ذخیره: ' + err.message);
@@ -155,75 +185,12 @@
     }
   }
 
-  function forceLogout(msg = '') {
-    sessionStorage.removeItem('tordfit_admin_token');
-    authToken = '';
-    currentUser = '';
-    $('#adminApp').classList.add('hidden');
-    $('#loginView').classList.remove('hidden');
-    $('#loginPass').value = '';
-    if (msg) {
-      const errEl = $('#loginError');
-      errEl.textContent = msg;
-      errEl.classList.remove('hidden');
-    }
-  }
-
-  // ─── Login / Logout ───
-  async function handleLogin(e) {
-    e.preventDefault();
-    const errEl = $('#loginError');
-    errEl.classList.add('hidden');
-
-    if (!serverMode) {
-      errEl.textContent = 'پنل مدیریت روی هاست عمومی غیرفعال است.';
-      errEl.classList.remove('hidden');
-      return;
-    }
-
-    const username = $('#loginUser').value.trim();
-    const password = $('#loginPass').value;
-
-    try {
-      const r = await fetch('/api/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.ok) {
-        errEl.textContent = j.error || 'نام کاربری یا رمز عبور اشتباه است.';
-        errEl.classList.remove('hidden');
-        return;
-      }
-      authToken = j.token;
-      currentUser = j.username || username;
-      sessionStorage.setItem('tordfit_admin_token', authToken);
-      $('#loginPass').value = '';
-      await enterDashboard();
-    } catch {
-      errEl.textContent = 'خطا در ارتباط با سرور لوکال.';
-      errEl.classList.remove('hidden');
-    }
-  }
-
-  async function enterDashboard() {
-    await loadDatasetFromDisk();
-    updateModeBadge();
-    $('#loginView').classList.add('hidden');
-    $('#adminApp').classList.remove('hidden');
-    renderCategoryFilter();
-    renderItemsList();
-    renderCategoriesTab();
-    renderVendorTab();
-    renderReviewsTab();
-    $('#newUsername').value = currentUser || 'admin';
-  }
-
-  // ─── Tabs ───
   function switchTab(name) {
     $$('.a-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     $$('.tab-pane').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${name}`));
+    if (name === 'super' && currentUser?.role === 'super_admin') {
+      loadSuperAdminData();
+    }
   }
 
   // ─── Items Tab ───
@@ -232,14 +199,14 @@
     const cur = sel.value || 'ALL';
     sel.innerHTML =
       '<option value="ALL">همه دسته‌بندی‌ها</option>' +
-      dataset.categories.map((c) => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
+      (dataset.categories || []).map((c) => `<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('');
     sel.value = cur;
   }
 
   function renderItemsList() {
     const q = ($('#itemSearch').value || '').trim().toLowerCase();
     const catFilter = $('#itemCatFilter').value || 'ALL';
-    const filtered = dataset.products.filter((p) => {
+    const filtered = (dataset.products || []).filter((p) => {
       if (catFilter !== 'ALL' && String(p.primaryCategoryId) !== String(catFilter)) return false;
       if (q) {
         const hay = `${p.title} ${p.description} ${(p.ingredients || []).join(' ')}`.toLowerCase();
@@ -367,6 +334,33 @@
     $('#editorModal').classList.remove('hidden');
   }
 
+  async function uploadImageFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = String(reader.result || '');
+        try {
+          const r = await fetch('/api/admin/upload-image', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ dataUrl }),
+          });
+          const j = await r.json();
+          if (r.ok && j.ok) {
+            showToast('تصویر با موفقیت آپلود شد.');
+            resolve(j.path);
+            return;
+          }
+          showToast(j.error || 'خطا در آپلود تصویر.');
+        } catch {
+          showToast('خطا در ارسال تصویر به سرور.');
+        }
+        resolve('');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function renderEditorBody() {
     const d = editingDraft;
     const ingStr = (d.ingredients || []).join('، ');
@@ -374,28 +368,11 @@
 
     $('#editorBody').innerHTML = `
       <div class="form-grid">
-        <div class="field">
-          <label>نام غذا</label>
-          <input id="edTitle" type="text" value="${esc(d.title)}" placeholder="مثلاً فیله استریپس ۳ تکه" />
-        </div>
-        <div class="field">
-          <label>دسته‌بندی</label>
-          <select id="edCat">
-            ${dataset.categories.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === String(d.primaryCategoryId) ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field full">
-          <label>توضیحات کامل</label>
-          <textarea id="edDesc" placeholder="توضیحات و محتویات غذا...">${esc(d.description)}</textarea>
-        </div>
-        <div class="field full">
-          <label>چیپ‌های ترکیبات (با کاما فارسی یا انگلیسی جدا کنید)</label>
-          <input id="edIngs" type="text" value="${esc(ingStr)}" placeholder="۳ تکه فیله، سیب زمینی، سالاد کلم، سس سیر" />
-        </div>
-        <div class="field">
-          <label>امتیاز (۰ تا ۱۰)</label>
-          <input id="edRate" type="number" step="0.1" min="0" max="10" dir="ltr" value="${Number(d.rate || 0)}" />
-        </div>
+        <div class="field"><label>نام غذا</label><input id="edTitle" type="text" value="${esc(d.title)}" /></div>
+        <div class="field"><label>دسته‌بندی</label><select id="edCat">${dataset.categories.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === String(d.primaryCategoryId) ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select></div>
+        <div class="field full"><label>توضیحات کامل</label><textarea id="edDesc">${esc(d.description)}</textarea></div>
+        <div class="field full"><label>چیپ‌های ترکیبات (با کاما جدا کنید)</label><input id="edIngs" type="text" value="${esc(ingStr)}" /></div>
+        <div class="field"><label>امتیاز (۰ تا ۱۰)</label><input id="edRate" type="number" step="0.1" min="0" max="10" dir="ltr" value="${Number(d.rate || 0)}" /></div>
         <div class="field" style="justify-content:flex-end">
           <div style="display:flex;gap:14px;flex-wrap:wrap">
             <label class="check-line"><input id="edBox" type="checkbox" ${d.isBox ? 'checked' : ''} /> باکس اشتراکی</label>
@@ -411,26 +388,20 @@
           <img id="edImgPreview" src="${esc(imgSrc)}" alt="" />
           <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px">
             <input id="edImgUrl" type="text" dir="ltr" value="${esc(d.images?.[0] || '')}" placeholder="آدرس تصویر یا مسیر assets/..." />
-            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-              <label class="btn btn-glass btn-sm" style="cursor:pointer">
-                آپلود تصویر از دستگاه
-                <input id="edImgFile" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-              </label>
-              <label class="check-line" style="display:none"><input id="edRepImg" type="checkbox" ${d.isRepresentativeImage ? 'checked' : ''} /></label>
-            </div>
+            <label class="btn btn-glass btn-sm" style="cursor:pointer;width:fit-content">آپلود تصویر<input id="edImgFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
           </div>
         </div>
       </div>
 
       <div class="field">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <label>قیمت و تنوع‌ها (وزن / تعداد / طعم)</label>
+          <label>قیمت و تنوع‌ها</label>
           <button type="button" id="edAddVarBtn" class="btn btn-glass btn-sm">+ افزودن تنوع</button>
         </div>
         <div id="edVarsWrap" style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
           ${(d.variations || []).map((v, idx) => `
             <div class="var-edit-row" data-vidx="${idx}">
-              <input type="text" class="v-title" value="${esc(v.title || '')}" placeholder="عنوان (مثلاً ۵۰۰ گرم یا خالی)" />
+              <input type="text" class="v-title" value="${esc(v.title || '')}" placeholder="عنوان تنوع" />
               <input type="number" class="v-price" dir="ltr" value="${Number(v.price || 0)}" placeholder="قیمت" />
               <label class="check-line"><input type="checkbox" class="v-active" ${v.active !== false ? 'checked' : ''} /> موجود</label>
               <button type="button" class="btn btn-danger-ghost btn-sm v-del">حذف</button>
@@ -444,23 +415,20 @@
       const val = safeUrl(e.target.value.trim());
       if (val) $('#edImgPreview').src = val;
     });
-
     $('#edImgFile').addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const path = await uploadImageFile(file);
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const path = await uploadImageFile(f);
       if (path) {
         $('#edImgUrl').value = path;
         $('#edImgPreview').src = path;
       }
     });
-
     $('#edAddVarBtn').addEventListener('click', () => {
       syncDraftFromInputs();
       editingDraft.variations.push({ id: Date.now(), title: '', price: 0, discountAmount: 0, discountRatio: 0, finalPrice: 0, active: true, rate: 0 });
       renderEditorBody();
     });
-
     $$('.v-del', $('#edVarsWrap')).forEach((btn) => {
       btn.addEventListener('click', () => {
         syncDraftFromInputs();
@@ -468,37 +436,9 @@
           showToast('حداقل یک قیمت باید باقی بماند.');
           return;
         }
-        const idx = Number(btn.closest('.var-edit-row').dataset.vidx);
-        editingDraft.variations.splice(idx, 1);
+        editingDraft.variations.splice(Number(btn.closest('.var-edit-row').dataset.vidx), 1);
         renderEditorBody();
       });
-    });
-  }
-
-  async function uploadImageFile(file) {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = String(reader.result || '');
-        try {
-          const r = await fetch('/api/upload-image', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-            body: JSON.stringify({ dataUrl }),
-          });
-          const j = await r.json();
-          if (r.ok && j.ok) {
-            showToast('تصویر در پوشه uploads ذخیره شد.');
-            resolve(j.path);
-            return;
-          }
-          showToast(j.error || 'خطا در آپلود تصویر.');
-        } catch {
-          showToast('خطا در ارسال تصویر به سرور.');
-        }
-        resolve('');
-      };
-      reader.readAsDataURL(file);
     });
   }
 
@@ -518,20 +458,10 @@
     d.isWeighted = $('#edWeighted').checked;
     const imgUrl = safeUrl($('#edImgUrl').value.trim(), 'assets/images/snappfood/vendor_cover_hero.jpg');
     d.images = [imgUrl, ...(d.images?.slice(1) || [])];
-    d.isRepresentativeImage = $('#edRepImg').checked;
     d.variations = $$('.var-edit-row', $('#edVarsWrap')).map((row, idx) => {
       const prev = d.variations[idx] || {};
       const price = Math.max(0, Number($('.v-price', row).value || 0));
-      return {
-        ...prev,
-        id: prev.id || Date.now() + idx,
-        title: $('.v-title', row).value.trim(),
-        price,
-        finalPrice: price,
-        discountAmount: 0,
-        discountRatio: 0,
-        active: $('.v-active', row).checked,
-      };
+      return { ...prev, id: prev.id || Date.now() + idx, title: $('.v-title', row).value.trim(), price, finalPrice: price, discountAmount: 0, discountRatio: 0, active: $('.v-active', row).checked };
     });
   }
 
@@ -541,7 +471,6 @@
       showToast('نام غذا نمی‌تواند خالی باشد.');
       return;
     }
-
     if (editingAlias) {
       const idx = dataset.products.findIndex((p) => p.alias === editingAlias);
       const oldCatId = dataset.products[idx]?.primaryCategoryId;
@@ -557,11 +486,9 @@
       const cat = dataset.categories.find((c) => String(c.id) === String(editingDraft.primaryCategoryId));
       if (cat) cat.productAliases.unshift(editingDraft.alias);
     }
-
     dataset.categories.forEach((c) => {
       c.count = c.productAliases.filter((a) => dataset.products.some((p) => p.alias === a)).length;
     });
-
     await persistDataset(false);
     $('#editorModal').classList.add('hidden');
     renderCategoryFilter();
@@ -572,10 +499,10 @@
   // ─── Categories Tab ───
   function renderCategoriesTab() {
     const wrap = $('#categoriesList');
-    wrap.innerHTML = dataset.categories.map((c, idx) => `
+    wrap.innerHTML = (dataset.categories || []).map((c, idx) => `
       <div class="cat-row" data-cidx="${idx}">
         <input type="text" class="c-title" value="${esc(c.title)}" />
-        <span class="ai-pill">${toFa(c.productAliases.length)} آیتم</span>
+        <span class="ai-pill">${toFa((c.productAliases || []).length)} آیتم</span>
         <button type="button" class="btn btn-glass btn-sm c-up">↑</button>
         <button type="button" class="btn btn-glass btn-sm c-dn">↓</button>
         <button type="button" class="btn btn-danger-ghost btn-sm c-del">حذف</button>
@@ -611,7 +538,7 @@
       });
       $('.c-del', row).addEventListener('click', () => {
         const c = dataset.categories[idx];
-        if (c.productAliases.length > 0) {
+        if ((c.productAliases || []).length > 0) {
           showToast('ابتدا غذاهای داخل این دسته‌بندی را منتقل یا حذف کنید.');
           return;
         }
@@ -623,7 +550,7 @@
     });
   }
 
-  // ─── Full Site Info, Branding, Location, Maps, Operations & QR Tab ───
+  // ─── Full Site Info & Location Tab ───
   function renderVendorTab() {
     const v = dataset.vendor || {};
     const s = dataset.source || {};
@@ -649,46 +576,25 @@
         <div class="field"><label>نام انگلیسی برند</label><input id="vfBrandEn" dir="ltr" value="${esc(v.brandEn || '')}" /></div>
         <div class="field"><label>واحد پول نمایش قیمت</label><input id="vfCurrency" value="${esc(s.currency || 'تومان')}" /></div>
         <div class="field full"><label>شعار بالای منو (Tagline)</label><input id="vfTagline" value="${esc(v.tagline || '')}" /></div>
-        <div class="field full"><label>توضیحات سایت (Meta Description / SEO)</label><input id="vfSiteDesc" value="${esc(v.siteDescription || '')}" placeholder="منوی دیجیتال سوخاری ترد فیت..." /></div>
+        <div class="field full"><label>توضیحات سایت (Meta Description)</label><input id="vfSiteDesc" value="${esc(v.siteDescription || '')}" /></div>
         <div class="field full"><label>یادداشت پایین سایت (Footer Note)</label><input id="vfFooterNote" value="${esc(v.footerNote || 'تمامی قیمت‌ها به تومان است.')}" /></div>
-        <div class="field">
-          <label>مسیر لوگوی اصلی</label>
-          <div style="display:flex;gap:8px">
-            <input id="vfLogo" dir="ltr" value="${esc(v.logo || 'assets/logo/tordfit-emblem.png')}" />
-            <label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfLogoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
-          </div>
-        </div>
-        <div class="field">
-          <label>مسیر تصویر کاور هیرو</label>
-          <div style="display:flex;gap:8px">
-            <input id="vfCover" dir="ltr" value="${esc(v.cover || 'assets/images/snappfood/vendor_cover_hero.jpg')}" />
-            <label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfCoverFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label>
-          </div>
-        </div>
-        <div class="field full">
-          <label>متن‌های نوار متحرک بالای منو (هر خط یک عبارت)</label>
-          <textarea id="vfMarquee" rows="3">${esc(marqueeStr)}</textarea>
-        </div>
+        <div class="field"><label>لوگوی اصلی</label><div style="display:flex;gap:8px"><input id="vfLogo" dir="ltr" value="${esc(v.logo || 'assets/logo/tordfit-emblem.png')}" /><label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfLogoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label></div></div>
+        <div class="field"><label>تصویر کاور هیرو</label><div style="display:flex;gap:8px"><input id="vfCover" dir="ltr" value="${esc(v.cover || 'assets/images/snappfood/vendor_cover_hero.jpg')}" /><label class="btn btn-glass btn-sm" style="cursor:pointer;white-space:nowrap">آپلود<input id="vfCoverFile" type="file" accept="image/png,image/jpeg,image/webp" hidden /></label></div></div>
+        <div class="field full"><label>متن‌های نوار متحرک بالای منو (هر خط یک عبارت)</label><textarea id="vfMarquee" rows="3">${esc(marqueeStr)}</textarea></div>
       </div>
 
       <h4 style="margin:4px 0 10px;color:var(--gold)">۲. لوکیشن، آدرس، نقشه و راه‌های ارتباطی</h4>
       <div class="form-grid" style="margin-bottom:22px">
         <div class="field"><label>شهر</label><input id="vfCity" value="${esc(v.city || '')}" /></div>
         <div class="field"><label>محدوده / نام شعبه</label><input id="vfArea" value="${esc(v.area || '')}" /></div>
-        <div class="field full"><label>آدرس دقیق پستی</label><input id="vfAddress" value="${esc(v.address || '')}" /></div>
-        <div class="field"><label>عرض جغرافیایی (Latitude)</label><input id="vfLat" type="number" step="any" dir="ltr" value="${esc(v.latitude ?? '')}" placeholder="35.744504" /></div>
-        <div class="field"><label>طول جغرافیایی (Longitude)</label><input id="vfLng" type="number" step="any" dir="ltr" value="${esc(v.longitude ?? '')}" placeholder="51.467832" /></div>
-        <div class="field full">
-          <label>لینک مستقیم Google Maps (اختیاری — اگر خالی باشد از مختصات ساخته می‌شود)</label>
-          <div style="display:flex;gap:8px">
-            <input id="vfGmapsUrl" type="url" dir="ltr" value="${esc(v.googleMapsUrl || '')}" placeholder="https://maps.google.com/..." />
-            ${mapPreview ? `<a id="vfMapPreview" href="${esc(mapPreview)}" target="_blank" rel="noopener" class="btn btn-glass btn-sm" style="white-space:nowrap">تست نقشه</a>` : ''}
-          </div>
-        </div>
-        <div class="field"><label>لینک مسیریابی نشان (اختیاری)</label><input id="vfNeshanUrl" type="url" dir="ltr" value="${esc(v.neshanUrl || '')}" placeholder="https://nshn.ir/..." /></div>
-        <div class="field"><label>لینک مسیریابی بلد (اختیاری)</label><input id="vfBaladUrl" type="url" dir="ltr" value="${esc(v.baladUrl || '')}" placeholder="https://balad.ir/..." /></div>
-        <div class="field"><label>شماره تماس شعبه (اختیاری)</label><input id="vfPhone" type="tel" dir="ltr" value="${esc(v.phone || '')}" placeholder="021-..." /></div>
-        <div class="field"><label>لینک اینستاگرام (اختیاری)</label><input id="vfInstagram" type="url" dir="ltr" value="${esc(v.instagram || '')}" placeholder="https://instagram.com/..." /></div>
+        <div class="field full"><label>آدرس دقیق</label><input id="vfAddress" value="${esc(v.address || '')}" /></div>
+        <div class="field"><label>عرض جغرافیایی (Latitude)</label><input id="vfLat" type="number" step="any" dir="ltr" value="${esc(v.latitude ?? '')}" /></div>
+        <div class="field"><label>طول جغرافیایی (Longitude)</label><input id="vfLng" type="number" step="any" dir="ltr" value="${esc(v.longitude ?? '')}" /></div>
+        <div class="field full"><label>لینک مستقیم Google Maps (اختیاری)</label><div style="display:flex;gap:8px"><input id="vfGmapsUrl" type="url" dir="ltr" value="${esc(v.googleMapsUrl || '')}" />${mapPreview ? `<a href="${esc(mapPreview)}" target="_blank" rel="noopener noreferrer" class="btn btn-glass btn-sm" style="white-space:nowrap">تست نقشه</a>` : ''}</div></div>
+        <div class="field"><label>لینک نشان (اختیاری)</label><input id="vfNeshanUrl" type="url" dir="ltr" value="${esc(v.neshanUrl || '')}" /></div>
+        <div class="field"><label>لینک بلد (اختیاری)</label><input id="vfBaladUrl" type="url" dir="ltr" value="${esc(v.baladUrl || '')}" /></div>
+        <div class="field"><label>شماره تماس شعبه</label><input id="vfPhone" type="tel" dir="ltr" value="${esc(v.phone || '')}" /></div>
+        <div class="field"><label>لینک اینستاگرام</label><input id="vfInstagram" type="url" dir="ltr" value="${esc(v.instagram || '')}" /></div>
       </div>
 
       <h4 style="margin:4px 0 10px;color:var(--gold)">۳. ساعت کاری، ارسال و شرایط سفارش</h4>
@@ -696,38 +602,19 @@
         <div class="field"><label>ساعت شروع</label><input id="vfStart" dir="ltr" value="${esc(sg.startHour)}" /></div>
         <div class="field"><label>ساعت پایان</label><input id="vfStop" dir="ltr" value="${esc(sg.stopHour)}" /></div>
         <div class="field"><label>حداقل سفارش</label><input id="vfMinOrder" type="number" dir="ltr" value="${Number(v.minOrder || 0)}" /></div>
-        <div class="field">
-          <label>وضعیت دستی باز/بسته</label>
-          <select id="vfOpenMode">
-            <option value="" ${!v.manualOpenOverride ? 'selected' : ''}>اتوماتیک (طبق ساعت تهران)</option>
-            <option value="open" ${v.manualOpenOverride === 'open' ? 'selected' : ''}>همیشه باز</option>
-            <option value="closed" ${v.manualOpenOverride === 'closed' ? 'selected' : ''}>فعلاً بسته</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>هزینه بسته‌بندی</label>
-          <select id="vfHasPackaging">
-            <option value="false" ${!v.hasPackaging ? 'selected' : ''}>رایگان / بدون هزینه</option>
-            <option value="true" ${v.hasPackaging ? 'selected' : ''}>دارد</option>
-          </select>
-        </div>
-        <div class="field"><label>توضیح بسته‌بندی (اختیاری)</label><input id="vfPackagingNote" value="${esc(v.packagingNote || '')}" placeholder="مثلاً رایگان / ۲۰,۰۰۰ تومان" /></div>
-        <div class="field full"><label>نوع مجموعه (با کاما جدا کنید)</label><input id="vfProductTypes" value="${esc(productTypesStr)}" placeholder="فست فود، سوخاری، نوشیدنی" /></div>
-        <div class="field full"><label>روش‌های پرداخت (با کاما جدا کنید)</label><input id="vfPaymentTypes" value="${esc(paymentTypesStr)}" placeholder="آنلاین، اعتباری، حضوری" /></div>
-        <div class="field full">
-          <label>سرویس‌های تحویل (هر خط به فرمت <code>CODE:عنوان</code>)</label>
-          <textarea id="vfDelivery" rows="2" dir="ltr">${esc(deliveryStr)}</textarea>
-        </div>
+        <div class="field"><label>وضعیت دستی باز/بسته</label><select id="vfOpenMode"><option value="" ${!v.manualOpenOverride ? 'selected' : ''}>اتوماتیک (طبق ساعت تهران)</option><option value="open" ${v.manualOpenOverride === 'open' ? 'selected' : ''}>همیشه باز</option><option value="closed" ${v.manualOpenOverride === 'closed' ? 'selected' : ''}>فعلاً بسته</option></select></div>
+        <div class="field"><label>هزینه بسته‌بندی</label><select id="vfHasPackaging"><option value="false" ${!v.hasPackaging ? 'selected' : ''}>رایگان / بدون هزینه</option><option value="true" ${v.hasPackaging ? 'selected' : ''}>دارد</option></select></div>
+        <div class="field"><label>توضیح بسته‌بندی</label><input id="vfPackagingNote" value="${esc(v.packagingNote || '')}" /></div>
+        <div class="field full"><label>نوع مجموعه (با کاما جدا کنید)</label><input id="vfProductTypes" value="${esc(productTypesStr)}" /></div>
+        <div class="field full"><label>روش‌های پرداخت (با کاما جدا کنید)</label><input id="vfPaymentTypes" value="${esc(paymentTypesStr)}" /></div>
+        <div class="field full"><label>سرویس‌های تحویل (هر خط CODE:عنوان)</label><textarea id="vfDelivery" rows="2" dir="ltr">${esc(deliveryStr)}</textarea></div>
       </div>
 
-      <h4 style="margin:4px 0 10px;color:var(--gold)">۴. تنظیمات QR Code و منبع اسنپ‌فود</h4>
+      <h4 style="margin:4px 0 10px;color:var(--gold)">۴. تنظیمات QR Code و اسنپ‌فود</h4>
       <div class="form-grid">
-        <div class="field full">
-          <label>لینک مقصد QR Code (آدرس زنده سایت منو)</label>
-          <input id="vfQrUrl" type="url" dir="ltr" value="${esc(s.qrUrl || '')}" placeholder="https://mrahimian4.github.io/tordfit-menu/" />
-        </div>
+        <div class="field full"><label>لینک مقصد QR Code</label><input id="vfQrUrl" type="url" dir="ltr" value="${esc(s.qrUrl || '')}" /></div>
         <div class="field"><label>کد شعبه اسنپ‌فود (vendorCode)</label><input id="vfVendorCode" dir="ltr" value="${esc(s.vendorCode || '')}" /></div>
-        <div class="field"><label>لینک منوی اسنپ‌فود (برای مرجع)</label><input id="vfSourceUrl" type="url" dir="ltr" value="${esc(s.url || '')}" /></div>
+        <div class="field"><label>لینک سفارش از اسنپ‌فود</label><input id="vfSourceUrl" type="url" dir="ltr" value="${esc(s.url || '')}" /></div>
         <div class="field full"><label>یادداشت منبع دیتا</label><input id="vfSourceNote" value="${esc(s.note || '')}" /></div>
       </div>
     `;
@@ -735,14 +622,14 @@
     $('#vfLogoFile').addEventListener('change', async (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
-      const path = await uploadImageFile(f);
-      if (path) $('#vfLogo').value = path;
+      const p = await uploadImageFile(f);
+      if (p) $('#vfLogo').value = p;
     });
     $('#vfCoverFile').addEventListener('change', async (e) => {
       const f = e.target.files?.[0];
       if (!f) return;
-      const path = await uploadImageFile(f);
-      if (path) $('#vfCover').value = path;
+      const p = await uploadImageFile(f);
+      if (p) $('#vfCover').value = p;
     });
   }
 
@@ -764,7 +651,6 @@
     v.logo = safeUrl($('#vfLogo').value.trim(), 'assets/logo/tordfit-emblem.png');
     v.cover = safeUrl($('#vfCover').value.trim(), 'assets/images/snappfood/vendor_cover_hero.jpg');
     v.marqueeItems = $('#vfMarquee').value.split('\n').map((x) => x.trim()).filter(Boolean);
-
     v.city = $('#vfCity').value.trim();
     v.area = $('#vfArea').value.trim();
     v.address = $('#vfAddress').value.trim();
@@ -777,28 +663,17 @@
     v.baladUrl = safeUrl($('#vfBaladUrl').value.trim());
     v.phone = $('#vfPhone').value.trim();
     v.instagram = safeUrl($('#vfInstagram').value.trim());
-
     v.minOrder = Math.max(0, Number($('#vfMinOrder').value || 0));
     v.manualOpenOverride = $('#vfOpenMode').value;
     v.hasPackaging = $('#vfHasPackaging').value === 'true';
     v.packagingNote = $('#vfPackagingNote').value.trim();
-    v.scheduleGroups = [{
-      startHour: $('#vfStart').value.trim() || '11:30',
-      stopHour: $('#vfStop').value.trim() || '23:15',
-      weekdays: v.scheduleGroups?.[0]?.weekdays || [],
-    }];
+    v.scheduleGroups = [{ startHour: $('#vfStart').value.trim() || '11:30', stopHour: $('#vfStop').value.trim() || '23:15', weekdays: v.scheduleGroups?.[0]?.weekdays || [] }];
     v.productTypes = $('#vfProductTypes').value.replace(/،/g, ',').split(',').map((x) => x.trim()).filter(Boolean);
     v.paymentTypes = $('#vfPaymentTypes').value.replace(/،/g, ',').split(',').map((x) => x.trim()).filter(Boolean);
-    v.deliveryServices = $('#vfDelivery').value
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const idx = line.indexOf(':');
-        if (idx < 0) return { code: 'CUSTOM', title: line };
-        return { code: line.slice(0, idx).trim() || 'CUSTOM', title: line.slice(idx + 1).trim() };
-      })
-      .filter((d) => d.title);
+    v.deliveryServices = $('#vfDelivery').value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+      const idx = line.indexOf(':');
+      return idx < 0 ? { code: 'CUSTOM', title: line } : { code: line.slice(0, idx).trim() || 'CUSTOM', title: line.slice(idx + 1).trim() };
+    }).filter((d) => d.title);
 
     s.currency = $('#vfCurrency').value.trim() || 'تومان';
     s.qrUrl = safeUrl(qrUrl);
@@ -814,9 +689,9 @@
   // ─── Reviews Sync Tab ───
   function renderReviewsTab() {
     const last = dataset.source?.lastReviewsSyncedAt || dataset.source?.extractedAt || '-';
-    $('#adminSyncMeta').textContent = `آخرین همگام‌سازی: ${toFa(last)} | تعداد نظرات: ${toFa(dataset.comments.length)} | امتیاز: ${toFa(Number(dataset.vendor.rating?.scoreOutOf10 || 0).toFixed(1))} از ۱۰`;
+    $('#adminSyncMeta').textContent = `آخرین همگام‌سازی: ${toFa(last)} | تعداد نظرات: ${toFa((dataset.comments || []).length)} | امتیاز: ${toFa(Number(dataset.vendor?.rating?.scoreOutOf10 || 0).toFixed(1))} از ۱۰`;
     const wrap = $('#adminReviewsList');
-    wrap.innerHTML = dataset.comments.map((c, idx) => `
+    wrap.innerHTML = (dataset.comments || []).map((c, idx) => `
       <div class="rev-admin-card">
         <div>
           <strong>${esc(c.sender)}</strong> · <span style="color:var(--gold)">★ ${toFa(c.rate)}/۱۰</span> · <small style="color:var(--muted)">${esc(c.date)}</small>
@@ -828,8 +703,7 @@
 
     $$('[data-rdel]', wrap).forEach((b) => {
       b.addEventListener('click', () => {
-        const i = Number(b.dataset.rdel);
-        dataset.comments.splice(i, 1);
+        dataset.comments.splice(Number(b.dataset.rdel), 1);
         persistDataset(false);
         renderReviewsTab();
       });
@@ -842,15 +716,15 @@
     if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = 'در حال همگام‌سازی...';
     if ($('#topbarSyncBtn')) $('#topbarSyncBtn').textContent = 'در حال سینک...';
     try {
-      const r = await fetch('/api/sync-reviews', {
+      const r = await fetch('/api/admin/sync-reviews', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
+        headers: authHeaders(),
       });
-      const j = await r.json();
       if (r.status === 401) {
         forceLogout('نشست شما منقضی شده است.');
         return;
       }
+      const j = await r.json();
       if (r.ok && j.ok) {
         dataset.vendor.rating = j.rating;
         dataset.comments = j.comments;
@@ -861,58 +735,31 @@
         showToast(j.error || 'خطا در همگام‌سازی نظرات.');
       }
     } catch {
-      showToast('خطا در ارتباط با سرور برای همگام‌سازی نظرات.');
+      showToast('خطا در ارتباط با سرور.');
     }
     btns.forEach((b) => { b.disabled = false; });
     if ($('#adminSyncBtn')) $('#adminSyncBtn').textContent = '↻ همگام‌سازی الان';
     if ($('#topbarSyncBtn')) $('#topbarSyncBtn').textContent = '↻ همگام‌سازی نظرات اسنپ‌فود';
   }
 
-  // ─── Exports & Credentials ───
-  function downloadFile(content, filename, mime) {
-    const blob = new Blob([content], { type: mime });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    showToast(`فایل ${filename} دانلود شد.`);
-  }
-
+  // ─── Self Password Change ───
   async function saveCredentials() {
     const currentPassword = $('#currentPassword').value;
-    const username = $('#newUsername').value.trim();
     const newPassword = $('#newPassword').value;
     const confirmPassword = $('#confirmPassword').value;
-
-    if (!currentPassword) {
-      showToast('رمز عبور فعلی را وارد کنید.');
-      return;
-    }
-    if (username.length < 3 || newPassword.length < 8) {
-      showToast('نام کاربری حداقل ۳ و رمز جدید حداقل ۸ کاراکتر باشد.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      showToast('رمز عبور جدید و تکرار آن مطابقت ندارند.');
-      return;
-    }
+    if (!currentPassword) { showToast('رمز عبور فعلی را وارد کنید.'); return; }
+    if (newPassword.length < 8) { showToast('رمز جدید حداقل ۸ کاراکتر باشد.'); return; }
+    if (newPassword !== confirmPassword) { showToast('رمز جدید و تکرار آن مطابقت ندارند.'); return; }
 
     try {
-      const r = await fetch('/api/change-credentials', {
+      const r = await fetch('/api/admin/change-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-        body: JSON.stringify({ currentPassword, username, newPassword }),
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ currentPassword, newPassword }),
       });
       const j = await r.json();
       if (r.ok && j.ok) {
-        currentUser = j.username || username;
-        if (j.token) {
-          authToken = j.token;
-          sessionStorage.setItem('tordfit_admin_token', authToken);
-        }
-        updateModeBadge();
-        showToast('نام کاربری و رمز عبور با موفقیت به‌روز شد.');
+        showToast('رمز عبور شما با موفقیت تغییر کرد.');
         $('#currentPassword').value = '';
         $('#newPassword').value = '';
         $('#confirmPassword').value = '';
@@ -924,18 +771,155 @@
     }
   }
 
-  // ─── Bind Events & Boot ───
-  async function init() {
-    await detectServerMode();
+  // ─── Super Admin Tab ───
+  function generateStrongPassword(len = 14) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*';
+    const arr = new Uint32Array(len);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, (x) => chars[x % chars.length]).join('');
+  }
 
-    if (!serverMode) {
-      $('#serverLockNotice').classList.remove('hidden');
-      $('#loginUser').disabled = true;
-      $('#loginPass').disabled = true;
-      $('#loginSubmitBtn').disabled = true;
+  async function loadSuperAdminData() {
+    if (currentUser?.role !== 'super_admin') return;
+    try {
+      const r = await fetch('/api/super/admins', { headers: authHeaders(), cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        showToast(j.error || 'خطا در دریافت لیست ادمین‌ها.');
+        return;
+      }
+
+      const listEl = $('#superAdminsList');
+      listEl.innerHTML = (j.admins || []).map((a) => `
+        <div class="rev-admin-card" style="align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong>${esc(a.display_name || a.username)}</strong>
+            <span class="ai-pill" style="margin-inline-start:6px">${a.role === 'super_admin' ? 'Super Admin' : 'Admin'}</span>
+            ${!a.active ? '<span class="ai-pill off">غیرفعال</span>' : ''}
+            <div class="ai-meta" dir="ltr" style="text-align:right;margin-top:4px">${esc(a.username)} · ${esc(a.email)}</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" data-sa-reset="${esc(a.user_id)}" data-sa-name="${esc(a.username)}">بازنشانی رمز</button>
+            ${a.user_id !== currentUser.userId ? `<button type="button" class="btn ${a.active ? 'btn-danger-ghost' : 'btn-glass'} btn-sm" data-sa-toggle="${esc(a.user_id)}" data-sa-next="${a.active ? '0' : '1'}">${a.active ? 'غیرفعال کردن' : 'فعال کردن'}</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+
+      $$('[data-sa-reset]', listEl).forEach((b) => {
+        b.addEventListener('click', () => {
+          resetTarget = { userId: b.dataset.saReset, username: b.dataset.saName };
+          $('#resetModalTitle').textContent = `بازنشانی رمز عبور: ${resetTarget.username}`;
+          $('#resetModalSub').textContent = `رمز عبور جدید بلافاصله برای حساب «${resetTarget.username}» ثبت می‌شود.`;
+          $('#resetNewPass').value = generateStrongPassword(12);
+          $('#resetModal').classList.remove('hidden');
+        });
+      });
+
+      $$('[data-sa-toggle]', listEl).forEach((b) => {
+        b.addEventListener('click', async () => {
+          const targetUserId = b.dataset.saToggle;
+          const active = b.dataset.saNext === '1';
+          const tr = await fetch('/api/super/toggle-admin', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ targetUserId, active }),
+          });
+          const tj = await tr.json();
+          if (tr.ok && tj.ok) {
+            showToast(active ? 'حساب فعال شد.' : 'حساب غیرفعال شد.');
+            loadSuperAdminData();
+          } else {
+            showToast(tj.error || 'خطا در تغییر وضعیت.');
+          }
+        });
+      });
+
+      const auditEl = $('#superAuditList');
+      auditEl.innerHTML = (j.logs || []).map((l) => `
+        <div class="rev-admin-card" style="padding:10px 12px">
+          <div style="width:100%">
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong>${esc(l.action)}</strong>
+              <small style="color:var(--muted)" dir="ltr">${esc(new Date(l.created_at).toLocaleString('fa-IR'))}</small>
+            </div>
+            <div class="ai-meta">${esc(l.actor_username || '-')} (${esc(l.actor_role || '-')})</div>
+          </div>
+        </div>
+      `).join('') || '<div class="muted-txt">هنوز رویدادی ثبت نشده است.</div>';
+    } catch {
+      showToast('خطا در دریافت اطلاعات Super Admin.');
+    }
+  }
+
+  async function confirmSuperResetPassword() {
+    if (!resetTarget) return;
+    const newPassword = $('#resetNewPass').value.trim();
+    if (newPassword.length < 8) {
+      showToast('رمز عبور جدید باید حداقل ۸ کاراکتر باشد.');
       return;
     }
+    try {
+      const r = await fetch('/api/super/reset-password', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ targetUserId: resetTarget.userId, newPassword }),
+      });
+      const j = await r.json();
+      if (r.ok && j.ok) {
+        showToast(`رمز جدید برای «${resetTarget.username}» ثبت شد.`);
+        $('#resetModal').classList.add('hidden');
+        loadSuperAdminData();
+      } else {
+        showToast(j.error || 'خطا در بازنشانی رمز.');
+      }
+    } catch {
+      showToast('خطا در ارتباط با سرور.');
+    }
+  }
 
+  async function createNewAdmin() {
+    const username = $('#saUsername').value.trim();
+    const email = $('#saEmail').value.trim();
+    const displayName = $('#saDisplayName').value.trim();
+    const role = $('#saRole').value;
+    const password = $('#saPassword').value;
+    if (!username || !email || password.length < 8) {
+      showToast('نام کاربری، ایمیل و رمز حداقل ۸ کاراکتری الزامی است.');
+      return;
+    }
+    try {
+      const r = await fetch('/api/super/create-admin', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ username, email, displayName, role, password }),
+      });
+      const j = await r.json();
+      if (r.ok && j.ok) {
+        showToast(`حساب «${username}» ایجاد شد.`);
+        $('#saUsername').value = '';
+        $('#saEmail').value = '';
+        $('#saDisplayName').value = '';
+        $('#saPassword').value = '';
+        loadSuperAdminData();
+      } else {
+        showToast(j.error || 'خطا در ایجاد حساب.');
+      }
+    } catch {
+      showToast('خطا در ارتباط با سرور.');
+    }
+  }
+
+  function downloadFile(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    showToast(`فایل ${filename} دانلود شد.`);
+  }
+
+  async function init() {
     $('#loginForm').addEventListener('submit', handleLogin);
     $$('.a-tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('#itemSearch').addEventListener('input', renderItemsList);
@@ -949,6 +933,20 @@
     $('#saveItemBtn').addEventListener('click', saveEditedItem);
     $('#closeEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
     $('#cancelEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
+    $('#refreshSuperBtn').addEventListener('click', loadSuperAdminData);
+    $('#saCreateBtn').addEventListener('click', createNewAdmin);
+    $('#closeResetBtn').addEventListener('click', () => $('#resetModal').classList.add('hidden'));
+    $('#cancelResetBtn').addEventListener('click', () => $('#resetModal').classList.add('hidden'));
+    $('#confirmResetBtn').addEventListener('click', confirmSuperResetPassword);
+    $('#genStrongPassBtn').addEventListener('click', () => { $('#resetNewPass').value = generateStrongPassword(12); });
+    $('#copyResetPassBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('#resetNewPass').value);
+        showToast('رمز در کلیپ‌بورد کپی شد.');
+      } catch {
+        showToast('کپی خودکار پشتیبانی نشد.');
+      }
+    });
     $('#addCatBtn').addEventListener('click', () => {
       const title = $('#newCatInput').value.trim();
       if (!title) return;
@@ -959,32 +957,29 @@
       renderCategoryFilter();
     });
     $('#exportJsBtn').addEventListener('click', () => {
-      const content = '// Tord Fit digital menu dataset\nwindow.TORDFIT_DATA = ' + JSON.stringify(dataset, null, 2) + ';\n';
-      downloadFile(content, 'menu-data.js', 'application/javascript;charset=utf-8');
+      downloadFile('// Tord Fit digital menu dataset\nwindow.TORDFIT_DATA = ' + JSON.stringify(dataset, null, 2) + ';\n', 'menu-data.js', 'application/javascript;charset=utf-8');
     });
     $('#exportJsonBtn').addEventListener('click', () => {
       downloadFile(JSON.stringify(dataset, null, 2), 'menu-data.json', 'application/json;charset=utf-8');
     });
     $('#resetDefaultBtn').addEventListener('click', async () => {
-      await loadDatasetFromDisk();
-      renderCategoryFilter();
-      renderItemsList();
-      renderCategoriesTab();
-      renderVendorTab();
-      renderReviewsTab();
-      showToast('دیتا دوباره از فایل‌های دیسک خوانده شد.');
+      await enterDashboard();
+      showToast('دیتا از دیتابیس زنده بازخوانی شد.');
     });
     $('#logoutBtn').addEventListener('click', async () => {
-      try {
-        await fetch('/api/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-      } catch { /* ignore */ }
+      try { await fetch('/api/admin/logout', { method: 'POST', headers: authHeaders() }); } catch { /* ignore */ }
       forceLogout();
     });
 
-    if (await validateExistingSession()) {
+    const session = await checkApiAndSession();
+    if (!apiAvailable) {
+      $('#serverLockNotice').classList.remove('hidden');
+      $('#loginUser').disabled = true;
+      $('#loginPass').disabled = true;
+      $('#loginSubmitBtn').disabled = true;
+      return;
+    }
+    if (session) {
       await enterDashboard();
     }
   }

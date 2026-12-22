@@ -21,16 +21,16 @@
     <form id="loginForm" class="login-card glass">
       <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" class="login-emblem" />
       <h1>مدیریت منوی ترد فیت</h1>
-      <p class="login-sub">برای ویرایش غذاها، قیمت‌ها، اطلاعات سایت، لوکیشن و تنظیمات وارد شوید.</p>
+      <p class="login-sub">ورود امن ادمین و Super Admin (پشتیبانی‌شده با Vercel + Supabase Auth)</p>
 
       <div id="serverLockNotice" class="hint-box hidden" style="text-align:right;margin-bottom:14px;border-color:rgba(255,90,31,0.45);background:rgba(255,90,31,0.12)">
-        <strong>دسترسی مسدود (حفاظت امنیتی):</strong>
-        پنل مدیریت فقط روی سرور لوکال احراز هویت‌شده اجرا می‌شود و روی هاست عمومی فعال نیست. برای مدیریت منو، روی سیستم خودتان دستور <code>python sync_snappfood_reviews.py --serve</code> را اجرا و آدرس <code>http://127.0.0.1:8080/admin.html</code> را باز کنید.
+        <strong>بک‌اند در دسترس نیست:</strong>
+        این آدرس روی هاست استاتیک است. برای ورود زنده و ذخیره دائمی، از آدرس <code>Vercel</code> پروژه استفاده کنید.
       </div>
 
       <div class="field">
-        <label for="loginUser">نام کاربری</label>
-        <input id="loginUser" type="text" dir="ltr" autocomplete="username" required placeholder="admin" />
+        <label for="loginUser">نام کاربری یا ایمیل</label>
+        <input id="loginUser" type="text" dir="ltr" autocomplete="username" required placeholder="admin یا email" />
       </div>
 
       <div class="field">
@@ -51,7 +51,7 @@
         <img src="assets/logo/tordfit-emblem.png" alt="Tord Fit" />
         <div>
           <strong>پنل مدیریت ترد فیت</strong>
-          <small id="modeBadge">سرور لوکال امن (ذخیره دائمی روی فایل‌ها)</small>
+          <small id="modeBadge">در حال بررسی...</small>
         </div>
       </div>
 
@@ -69,7 +69,8 @@
       <button type="button" class="a-tab" data-tab="categories">دسته‌بندی‌ها</button>
       <button type="button" class="a-tab" data-tab="vendor">اطلاعات سایت و لوکیشن</button>
       <button type="button" class="a-tab" data-tab="reviews">همگام‌سازی نظرات</button>
-      <button type="button" class="a-tab" data-tab="settings">امنیت و خروجی</button>
+      <button type="button" class="a-tab" data-tab="settings">امنیت و تغییر رمز</button>
+      <button type="button" class="a-tab hidden" id="superTabBtn" data-tab="super">مدیریت ادمین‌ها (Super Admin)</button>
     </nav>
 
     <main class="admin-main">
@@ -101,7 +102,7 @@
       <section id="tab-vendor" class="tab-pane hidden">
         <div class="glass panel-box">
           <h3>اطلاعات کامل سایت، برند، لوکیشن و تنظیمات شعبه</h3>
-          <p class="muted-txt" style="margin-bottom:14px">تمامی این بخش‌ها (هویت برند، تصاویر هدر و لوگو، لوکیشن و مختصات نقشه، لینک‌های مسیریابی، شماره تماس، ساعت کاری، هزینه بسته‌بندی، نوار متحرک و QR) مستقیماً روی منوی مشتریان اعمال می‌شوند.</p>
+          <p class="muted-txt" style="margin-bottom:14px">تمامی تغییرات پس از ذخیره مستقیماً در دیتابیس زنده <code>Supabase</code> ثبت و فوراً برای همه مشتریان نمایش داده می‌شوند.</p>
           <div id="vendorForm"></div>
           <div class="panel-actions" style="margin-top:16px">
             <button type="button" id="saveVendorBtn" class="btn btn-primary">ذخیره اطلاعات سایت و لوکیشن</button>
@@ -119,24 +120,20 @@
             </div>
             <button type="button" id="adminSyncBtn" class="btn btn-primary">↻ همگام‌سازی الان</button>
           </div>
-          <p class="hint-box">همگام‌سازی فقط امتیاز و نظرات مشتریان را به‌روز می‌کند و هرگز قیمت‌های پایه یا اطلاعات غذاها را تغییر نمی‌دهد.</p>
+          <p class="hint-box">همگام‌سازی فقط امتیاز و نظرات مشتریان را از سمت سرور دریافت و به‌روز می‌کند و هرگز قیمت‌های پایه یا اطلاعات غذاها را تغییر نمی‌دهد.</p>
           <div id="adminReviewsList" class="reviews-admin-list"></div>
         </div>
       </section>
 
-      <!-- Tab: Security & Export -->
+      <!-- Tab: Security & Self Password Change -->
       <section id="tab-settings" class="tab-pane hidden">
         <div class="settings-grid">
           <div class="glass panel-box">
-            <h3>تغییر نام کاربری و رمز عبور</h3>
-            <p class="muted-txt">رمز عبور با الگوریتم امن <code>PBKDF2-HMAC-SHA256</code> و Salt تصادفی در فایل محلی <code>data/admin-auth.json</code> ذخیره می‌شود و هرگز روی گیت‌هاب آپلود نمی‌شود.</p>
+            <h3>تغییر رمز عبور حساب خودتان</h3>
+            <p class="muted-txt">برای تغییر رمز عبور، رمز فعلی خودتان را وارد کنید. در صورت فراموشی رمز، <code>Super Admin</code> می‌تواند رمز جدید برایتان تنظیم کند.</p>
             <div class="field">
               <label for="currentPassword">رمز عبور فعلی</label>
               <input id="currentPassword" type="password" dir="ltr" autocomplete="current-password" placeholder="••••••••" />
-            </div>
-            <div class="field">
-              <label for="newUsername">نام کاربری جدید</label>
-              <input id="newUsername" type="text" dir="ltr" autocomplete="username" />
             </div>
             <div class="field">
               <label for="newPassword">رمز عبور جدید (حداقل ۸ کاراکتر)</label>
@@ -150,13 +147,51 @@
           </div>
 
           <div class="glass panel-box">
-            <h3>خروجی، پشتیبان‌گیری و وضعیت امنیتی</h3>
-            <p class="muted-txt">بعد از ذخیره تغییرات در سرور لوکال، می‌توانید فایل‌های <code>data/menu-data.js</code> و <code>data/menu-data.json</code> را مستقیم <code>git commit</code> و <code>push</code> کنید یا از دکمه‌های زیر نسخه پشتیبان بگیرید.</p>
+            <h3>پشتیبان‌گیری و خروجی فایل منو</h3>
+            <p class="muted-txt">از کل دیتای منو، تصاویر، لوکیشن و نظرات نسخه پشتیبان بگیرید.</p>
             <div class="export-stack">
               <button type="button" id="exportJsBtn" class="btn btn-primary">دانلود data/menu-data.js</button>
               <button type="button" id="exportJsonBtn" class="btn btn-glass">دانلود data/menu-data.json</button>
-              <button type="button" id="resetDefaultBtn" class="btn btn-danger-ghost">بازخوانی دوباره از فایل‌های دیسک</button>
+              <button type="button" id="resetDefaultBtn" class="btn btn-danger-ghost">بازخوانی دوباره از دیتابیس زنده</button>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Super Admin Management -->
+      <section id="tab-super" class="tab-pane hidden">
+        <div class="glass panel-box" style="margin-bottom:18px">
+          <div class="pane-head">
+            <div>
+              <h3>مدیریت حساب‌های ادمین و بازیابی رمز عبور (Super Admin)</h3>
+              <p class="muted-txt">در صورت فراموشی رمز عبور ادمین، از دکمه «بازنشانی رمز» برای تعیین رمز جدید و ارسال به او استفاده کنید.</p>
+            </div>
+            <button type="button" id="refreshSuperBtn" class="btn btn-glass">↻ به‌روزرسانی لیست</button>
+          </div>
+          <div id="superAdminsList" class="reviews-admin-list" style="margin-top:12px"></div>
+        </div>
+
+        <div class="settings-grid">
+          <div class="glass panel-box">
+            <h3>افزودن حساب ادمین جدید</h3>
+            <div class="field"><label for="saUsername">نام کاربری (انگلیسی)</label><input id="saUsername" dir="ltr" placeholder="manager1" /></div>
+            <div class="field"><label for="saEmail">ایمیل</label><input id="saEmail" type="email" dir="ltr" placeholder="manager@tordfit.ir" /></div>
+            <div class="field"><label for="saDisplayName">نام نمایشی</label><input id="saDisplayName" placeholder="مدیر شعبه بنی‌هاشم" /></div>
+            <div class="field">
+              <label for="saRole">نقش</label>
+              <select id="saRole">
+                <option value="admin">Admin (مدیریت منو و تغییر رمز خودش)</option>
+                <option value="super_admin">Super Admin (دسترسی کامل + بازیابی رمز)</option>
+              </select>
+            </div>
+            <div class="field"><label for="saPassword">رمز عبور اولیه (حداقل ۸ کاراکتر)</label><input id="saPassword" type="password" dir="ltr" placeholder="••••••••" /></div>
+            <button type="button" id="saCreateBtn" class="btn btn-primary">+ ایجاد حساب</button>
+          </div>
+
+          <div class="glass panel-box">
+            <h3>گزارش امنیتی و رویدادها (Audit Log)</h3>
+            <p class="muted-txt" style="margin-bottom:10px">آخرین ۵۰ عملیات ثبت‌شده (ورود، تلاش ناموفق، ذخیره منو، سینک نظرات، تغییر و بازیابی رمز).</p>
+            <div id="superAuditList" class="reviews-admin-list" style="max-height:420px;overflow-y:auto"></div>
           </div>
         </div>
       </section>
@@ -174,6 +209,31 @@
       <div class="editor-foot">
         <button type="button" id="saveItemBtn" class="btn btn-primary">ثبت تغییرات غذا</button>
         <button type="button" id="cancelEditorBtn" class="btn btn-glass">انصراف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Super Admin Password Reset Modal -->
+  <div id="resetModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="editor-sheet glass" style="max-width:460px">
+      <div class="editor-head">
+        <h2 id="resetModalTitle">بازنشانی رمز عبور ادمین</h2>
+        <button type="button" class="close-btn" id="closeResetBtn">×</button>
+      </div>
+      <div class="editor-body">
+        <p class="muted-txt" id="resetModalSub"></p>
+        <div class="field">
+          <label for="resetNewPass">رمز عبور جدید (حداقل ۸ کاراکتر)</label>
+          <input id="resetNewPass" type="text" dir="ltr" placeholder="رمز جدید قوی..." />
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" id="genStrongPassBtn" class="btn btn-glass btn-sm">تولید رمز تصادفی قوی</button>
+          <button type="button" id="copyResetPassBtn" class="btn btn-glass btn-sm">کپی رمز</button>
+        </div>
+      </div>
+      <div class="editor-foot">
+        <button type="button" id="confirmResetBtn" class="btn btn-primary">ثبت رمز جدید</button>
+        <button type="button" id="cancelResetBtn" class="btn btn-glass">انصراف</button>
       </div>
     </div>
   </div>
