@@ -160,6 +160,26 @@
 
       <!-- Tab: Super Admin Management -->
       <section id="tab-super" class="tab-pane hidden">
+        <!-- Daily Menu Visit Statistics (STRICTLY Super Admin only) -->
+        <div class="glass panel-box" style="margin-bottom:18px" id="superStatsBox">
+          <div class="pane-head" style="margin-bottom:12px">
+            <div>
+              <h3>آمار بازدید روزانه منو (فقط Super Admin)</h3>
+              <p class="muted-txt" id="statsMetaTxt">تفکیک بازدید روزانه مشتریان (موبایل و دسکتاپ)</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select id="statsRangeSelect">
+                <option value="7">۷ روز اخیر</option>
+                <option value="14" selected>۱۴ روز اخیر</option>
+                <option value="30">۳۰ روز اخیر</option>
+              </select>
+              <button type="button" id="refreshStatsBtn" class="btn btn-glass btn-sm">↻ تازه‌سازی آمار</button>
+            </div>
+          </div>
+          <div id="statsKpiGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px"></div>
+          <div id="statsChartWrap" style="display:flex;align-items:flex-end;gap:6px;height:150px;padding:12px 10px 6px;border-radius:14px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);overflow-x:auto"></div>
+        </div>
+
         <div class="glass panel-box" style="margin-bottom:18px">
           <div class="pane-head">
             <div>
@@ -208,8 +228,10 @@
                 <option value="super_create_admin">ایجاد کاربر جدید</option>
                 <option value="super_delete_admin">حذف کاربر</option>
               </select>
-              <input id="auditUserFilter" type="search" placeholder="فیلتر بر اساس نام کاربری..." />
+              <input id="auditUserFilter" type="search" placeholder="فیلتر نام کاربری..." />
+              <input id="auditSearchFilter" type="search" placeholder="جستجو در نام غذا، قیمت، IP یا جزئیات..." />
             </div>
+            <p class="muted-txt" id="auditCountMeta" style="margin-bottom:8px;font-size:0.8rem"></p>
             <div id="superAuditList" class="reviews-admin-list" style="max-height:520px;overflow-y:auto"></div>
           </div>
         </div>

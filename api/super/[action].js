@@ -4,6 +4,7 @@ import updateAdmin from '../_handlers/super/update-admin.js';
 import resetPassword from '../_handlers/super/reset-password.js';
 import toggleAdmin from '../_handlers/super/toggle-admin.js';
 import deleteAdmin from '../_handlers/super/delete-admin.js';
+import stats from '../_handlers/super/stats.js';
 import { sendJson } from '../_lib/supabase.js';
 
 const ROUTES = {
@@ -13,6 +14,7 @@ const ROUTES = {
   'reset-password': resetPassword,
   'toggle-admin': toggleAdmin,
   'delete-admin': deleteAdmin,
+  stats,
 };
 
 export default async function handler(req, res) {

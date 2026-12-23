@@ -1,8 +1,43 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getConfig, getMenuDatasetFromDb, setSecurityHeaders } from './_lib/supabase.js';
+import { getConfig, getMenuDatasetFromDb, readJsonBody, sbFetch, sendJson, setSecurityHeaders } from './_lib/supabase.js';
+
+function getTehranDateStr() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tehran',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  return `${y}-${m}-${d}`;
+}
 
 export default async function handler(req, res) {
+  if (req.method === 'POST') {
+    // Lightweight, privacy-friendly daily visit tracker (stays within 3 Vercel Hobby functions)
+    try {
+      const cfg = getConfig();
+      if (!cfg.configured) return sendJson(res, 200, { ok: false, skipped: true });
+      const body = await readJsonBody(req, 1024).catch(() => ({}));
+      const device = body?.device === 'desktop' ? 'desktop' : 'mobile';
+      const today = getTehranDateStr();
+      const rpc = await sbFetch('/rest/v1/rpc/increment_menu_visit', {
+        method: 'POST',
+        useService: true,
+        body: { p_date: today, p_device: device },
+      });
+      if (!rpc.ok) {
+        return sendJson(res, 200, { ok: false, tracked: false });
+      }
+      return sendJson(res, 200, { ok: true, tracked: true, date: today });
+    } catch {
+      return sendJson(res, 200, { ok: false, tracked: false });
+    }
+  }
+
   if (req.method !== 'GET') {
     res.statusCode = 405;
     res.end('Method Not Allowed');

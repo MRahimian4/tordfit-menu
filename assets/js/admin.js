@@ -845,11 +845,18 @@
   function renderAuditLogs() {
     const actionF = $('#auditActionFilter')?.value || 'ALL';
     const userF = ($('#auditUserFilter')?.value || '').trim().toLowerCase();
+    const searchF = ($('#auditSearchFilter')?.value || '').trim().toLowerCase();
     const filtered = allAuditLogs.filter((l) => {
       if (actionF !== 'ALL' && l.action !== actionF) return false;
       if (userF && !String(l.actor_username || '').toLowerCase().includes(userF)) return false;
+      if (searchF) {
+        const hay = `${l.action} ${l.actor_username || ''} ${formatDiffDetails(l.action, l.details)} ${JSON.stringify(l.details || {})}`.toLowerCase();
+        if (!hay.includes(searchF)) return false;
+      }
       return true;
     });
+    const countEl = $('#auditCountMeta');
+    if (countEl) countEl.textContent = `نمایش ${toFa(filtered.length)} از ${toFa(allAuditLogs.length)} رویداد ثبت‌شده`;
     const ACTION_LABELS = {
       save_menu: 'ویرایش منو / سایت',
       login_success: 'ورود موفق',
@@ -897,8 +904,53 @@
     return labels.filter(([k]) => p[k] !== false).map(([, lbl]) => `<span class="ai-pill">${lbl}</span>`).join(' ');
   }
 
+  async function loadVisitStats() {
+    if (currentUser?.role !== 'super_admin') return;
+    const days = Number($('#statsRangeSelect')?.value || 14);
+    try {
+      const r = await fetch(`/api/super/stats?days=${days}`, { headers: authHeaders(), cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        $('#statsMetaTxt').textContent = j.error || 'خطا در دریافت آمار بازدید.';
+        return;
+      }
+      const s = j.summary || {};
+      const totalDev = (s.totalMobile || 0) + (s.totalDesktop || 0);
+      const mobilePct = totalDev > 0 ? Math.round(((s.totalMobile || 0) / totalDev) * 100) : 0;
+      $('#statsKpiGrid').innerHTML = [
+        ['بازدید امروز', toFa(s.todayViews || 0), 'var(--gold)'],
+        ['۷ روز گذشته', toFa(s.last7Days || 0), '#fff'],
+        ['۳۰ روز گذشته', toFa(s.last30Days || 0), '#fff'],
+        ['کل بازدیدها', toFa(s.totalViews || 0), '#38bdf8'],
+        ['موبایل / دسکتاپ', `${toFa(mobilePct)}٪ / ${toFa(totalDev > 0 ? 100 - mobilePct : 0)}٪`, 'var(--dim)'],
+      ].map(([lbl, val, col]) => `
+        <div style="padding:12px 14px;border-radius:14px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);text-align:center">
+          <div style="font-size:0.78rem;color:var(--muted);margin-bottom:4px">${esc(lbl)}</div>
+          <div style="font-size:1.35rem;font-weight:800;color:${col}">${esc(val)}</div>
+        </div>
+      `).join('');
+
+      const series = j.series || [];
+      const maxV = Math.max(1, ...series.map((d) => d.views));
+      $('#statsChartWrap').innerHTML = series.map((d) => {
+        const hPct = Math.max(d.views > 0 ? 10 : 3, Math.round((d.views / maxV) * 100));
+        const shortDate = d.date.slice(5);
+        return `
+          <div title="${esc(`${d.date}: ${d.views} بازدید (موبایل: ${d.mobile}، دسکتاپ: ${d.desktop})`)}" style="flex:1;min-width:22px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%">
+            <span style="font-size:0.68rem;color:var(--dim)">${d.views > 0 ? toFa(d.views) : ''}</span>
+            <div style="width:100%;max-width:28px;height:${hPct}%;border-radius:6px 6px 2px 2px;background:${d.views > 0 ? 'linear-gradient(180deg,#ffc93c,#ff5a1f)' : 'rgba(255,255,255,0.08)'}"></div>
+            <span dir="ltr" style="font-size:0.62rem;color:var(--muted);white-space:nowrap">${esc(shortDate)}</span>
+          </div>
+        `;
+      }).join('');
+    } catch {
+      $('#statsMetaTxt').textContent = 'خطا در ارتباط برای دریافت آمار بازدید.';
+    }
+  }
+
   async function loadSuperAdminData() {
     if (currentUser?.role !== 'super_admin') return;
+    loadVisitStats();
     try {
       const r = await fetch('/api/super/admins?limit=250', { headers: authHeaders(), cache: 'no-store' });
       const j = await r.json();
@@ -1102,9 +1154,12 @@
     $('#closeEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
     $('#cancelEditorBtn').addEventListener('click', () => $('#editorModal').classList.add('hidden'));
     $('#refreshSuperBtn').addEventListener('click', loadSuperAdminData);
+    $('#refreshStatsBtn')?.addEventListener('click', loadVisitStats);
+    $('#statsRangeSelect')?.addEventListener('change', loadVisitStats);
     $('#saCreateBtn').addEventListener('click', createNewAdmin);
     $('#auditActionFilter')?.addEventListener('change', renderAuditLogs);
     $('#auditUserFilter')?.addEventListener('input', renderAuditLogs);
+    $('#auditSearchFilter')?.addEventListener('input', renderAuditLogs);
     $('#closePermsBtn')?.addEventListener('click', () => $('#permsModal').classList.add('hidden'));
     $('#cancelPermsBtn')?.addEventListener('click', () => $('#permsModal').classList.add('hidden'));
     $('#savePermsBtn')?.addEventListener('click', saveUserPermissions);

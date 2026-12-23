@@ -218,7 +218,7 @@ export async function requireAdmin(req, res, { superOnly = false } = {}) {
 
 export async function logAudit(actor, action, details = {}) {
   try {
-    await sbFetch('/rest/v1/tordfit_audit_log', {
+    const resp = await sbFetch('/rest/v1/tordfit_audit_log', {
       method: 'POST',
       useService: true,
       headers: { Prefer: 'return=minimal' },
@@ -230,8 +230,11 @@ export async function logAudit(actor, action, details = {}) {
         details,
       },
     });
-  } catch {
-    // Non-blocking audit logging
+    if (!resp.ok) {
+      console.error('AUDIT_LOG_FAIL', resp.status, resp.data);
+    }
+  } catch (err) {
+    console.error('AUDIT_LOG_ERR', err?.message || err);
   }
 }
 

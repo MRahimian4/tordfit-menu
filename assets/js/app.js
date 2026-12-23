@@ -34,6 +34,22 @@
   }
   syncLiveMenuFromApi();
 
+  // Lightweight privacy-friendly daily visit counter (once per browser session per day)
+  (function trackDailyVisit() {
+    try {
+      const todayKey = 'tordfit_visit_' + new Date().toISOString().slice(0, 10);
+      if (sessionStorage.getItem(todayKey)) return;
+      sessionStorage.setItem(todayKey, '1');
+      const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || window.innerWidth < 768;
+      fetch('/api/menu', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: isMobile ? 'mobile' : 'desktop' }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  })();
+
   // Merge live Supabase cache (from /api/menu) or local override
   const DATA = (() => {
     let merged = JSON.parse(JSON.stringify(BASE_DATA));

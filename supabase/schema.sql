@@ -75,10 +75,45 @@ create policy "public_read_tordfit_images"
   for select
   using (bucket_id = 'tordfit-images');
 
--- 5. Explicit Grants (required when automatic API grants are disabled)
+-- 5. Daily Menu Visit Statistics (Super Admin only; no PII)
+create table if not exists public.tordfit_menu_visits (
+  visit_date date primary key,
+  views integer not null default 0,
+  mobile_views integer not null default 0,
+  desktop_views integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.tordfit_menu_visits enable row level security;
+-- Zero anon/authenticated client policies: strictly server-side access via service_role.
+
+create or replace function public.increment_menu_visit(p_date date, p_device text default 'mobile')
+returns void
+language plpgsql
+security definer
+as $$
+begin
+  insert into public.tordfit_menu_visits (visit_date, views, mobile_views, desktop_views, updated_at)
+  values (
+    p_date,
+    1,
+    case when p_device = 'mobile' then 1 else 0 end,
+    case when p_device = 'desktop' then 1 else 0 end,
+    now()
+  )
+  on conflict (visit_date) do update set
+    views = public.tordfit_menu_visits.views + 1,
+    mobile_views = public.tordfit_menu_visits.mobile_views + case when p_device = 'mobile' then 1 else 0 end,
+    desktop_views = public.tordfit_menu_visits.desktop_views + case when p_device = 'desktop' then 1 else 0 end,
+    updated_at = now();
+end;
+$$;
+
+-- 6. Explicit Grants (required when automatic API grants are disabled)
 grant usage on schema public to anon, authenticated, service_role;
 grant select on public.tordfit_menu to anon, authenticated;
-grant all on public.tordfit_menu, public.tordfit_admins, public.tordfit_audit_log to service_role;
+grant all on public.tordfit_menu, public.tordfit_admins, public.tordfit_audit_log, public.tordfit_menu_visits to service_role;
 grant usage, select on sequence public.tordfit_audit_log_id_seq to service_role;
+grant execute on function public.increment_menu_visit(date, text) to service_role;
 -- Uploads are executed strictly via Vercel /api/admin/upload-image (service_role)
 -- after verifying admin JWT and validating image magic bytes.
