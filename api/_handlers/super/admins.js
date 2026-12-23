@@ -7,7 +7,8 @@ export default async function handler(req, res) {
 
   const urlObj = new URL(req.url, 'http://localhost');
   const limit = Math.min(250, Math.max(20, Number(urlObj.searchParams.get('limit') || 200)));
-  const actionFilter = (urlObj.searchParams.get('action') || '').trim();
+  // Use logAction (NOT action) to avoid collision with Vercel's [action] dynamic route param
+  const actionFilter = (urlObj.searchParams.get('logAction') || '').trim();
   const userFilter = (urlObj.searchParams.get('user') || '').trim().toLowerCase();
 
   const logQueryParts = [
